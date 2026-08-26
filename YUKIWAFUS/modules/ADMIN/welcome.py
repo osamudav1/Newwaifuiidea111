@@ -1,4 +1,6 @@
-from pyrogram import Client, enums, filters
+import time
+
+from pyrogram import Client, StopPropagation, enums, filters
 from pyrogram.types import Message
 
 import config
@@ -7,12 +9,36 @@ from YUKIWAFUS.Logging import LOGGER
 from YUKIWAFUS.database.Mangodb import onoffdb
 
 WELCOME_KEY = "welcome_photo"
-ADMIN_IDS = {int(user_id) for user_id in (config.SUDO_USERS + [config.OWNER_ID]) if int(user_id) > 0}
+SESSION_TTL = 300
+ADMIN_IDS = {
+    int(user_id)
+    for user_id in (config.SUDO_USERS + [config.OWNER_ID])
+    if int(user_id) > 0
+}
+_PENDING_SETWELCOME: dict[tuple[int, int], float] = {}
+
+
+def _key(message: Message) -> tuple[int, int] | None:
+    if not message.from_user:
+        return None
+    return message.chat.id, message.from_user.id
 
 
 def _is_admin(message: Message) -> bool:
     user = message.from_user
     return bool(user and user.id in ADMIN_IDS)
+
+
+def _pending_is_active(key: tuple[int, int] | None) -> bool:
+    if key is None:
+        return False
+    created_at = _PENDING_SETWELCOME.get(key)
+    if created_at is None:
+        return False
+    if time.monotonic() - created_at > SESSION_TTL:
+        _PENDING_SETWELCOME.pop(key, None)
+        return False
+    return True
 
 
 async def _current_photo():
@@ -28,44 +54,96 @@ async def _current_photo():
     return None
 
 
-@app.on_message(filters.command(["setwelcome", "addwelcome", "setwelcomephoto", "welcomephoto"]))
-async def set_welcome_photo(client: Client, message: Message):
-    if not _is_admin(message):
-        return await message.reply_text("⛔ Only the owner or sudo users can change the welcome photo.")
-
-    source = message.reply_to_message or message
-    photo = getattr(source, "photo", None)
-    if not photo:
-        return await message.reply_text(
-            "📷 Photo တစ်ပုံကို reply လုပ်ပြီး "
-            "<code>/setwelcome</code> ပို့ပါ။\n\n"
-            "အသုံးပြုပုံ: photo ကို reply → /setwelcome",
-            parse_mode=enums.ParseMode.HTML,
-        )
-
+async def _save_photo(message: Message, photo_file_id: str):
     try:
         await onoffdb.update_one(
             {"key": WELCOME_KEY},
-            {"$set": {"value": photo.file_id, "updated_by": message.from_user.id}},
+            {
+                "$set": {
+                    "key": WELCOME_KEY,
+                    "value": photo_file_id,
+                    "updated_by": message.from_user.id,
+                    "updated_at": time.time(),
+                }
+            },
             upsert=True,
         )
         await message.reply_text(
             "✅ Welcome photo အသစ်ကို သိမ်းပြီးပါပြီ။ နောက်တစ်ကြိမ် <code>/start</code> မှာ အသစ်ကို သုံးပါမယ်။",
             parse_mode=enums.ParseMode.HTML,
         )
+        return True
     except Exception as exc:
         LOGGER.exception("Welcome photo save failed: %s", exc)
         await message.reply_text("❌ Welcome photo သိမ်းမရပါ။ Database ကို စစ်ဆေးပါ။")
+        return False
+
+
+@app.on_message(filters.command(["setwelcome", "addwelcome", "setwelcomephoto", "welcomephoto"]))
+async def set_welcome_photo(client: Client, message: Message):
+    if not _is_admin(message):
+        return await message.reply_text("⛔ Only the owner or sudo users can change the welcome photo.")
+
+    key = _key(message)
+    if key is not None:
+        _PENDING_SETWELCOME.pop(key, None)
+
+    source = message.reply_to_message or message
+    photo = getattr(source, "photo", None)
+    if photo:
+        return await _save_photo(message, photo.file_id)
+
+    if key is not None:
+        _PENDING_SETWELCOME[key] = time.monotonic()
+    await message.reply_text(
+        "📷 Welcome photo အဖြစ်သတ်မှတ်မည့် photo ကို အခု ပို့ပါ။\n"
+        "ဒီ message ကို reply လုပ်ပြီး ပို့စရာမလိုပါ။ ၅ မိနစ်အတွင်း photo တစ်ပုံ ပို့ပါ။\n"
+        "ရပ်လိုပါက <code>/cancel</code> ပို့ပါ။",
+        parse_mode=enums.ParseMode.HTML,
+    )
+
+
+# This runs before the generic addwaifu photo handler. It only stops propagation
+# when the owner/admin has explicitly started a /setwelcome photo session.
+@app.on_message(filters.photo | filters.video, group=-1)
+async def set_welcome_media_handler(client: Client, message: Message):
+    key = _key(message)
+    caption = (getattr(message, "caption", "") or "").strip().split()
+    caption_command = caption[0].split("@", 1)[0].lower() if caption else ""
+    is_setwelcome_caption = caption_command in {
+        "/setwelcome", "/addwelcome", "/setwelcomephoto", "/welcomephoto"
+    }
+    if not _is_admin(message) or (not _pending_is_active(key) and not is_setwelcome_caption):
+        return
+
+    _PENDING_SETWELCOME.pop(key, None)
+    if not message.photo:
+        await message.reply_text("❌ Welcome setting အတွက် photo ပဲ ပို့ပါ။ Video မရပါ။")
+        raise StopPropagation
+
+    await _save_photo(message, message.photo.file_id)
+    raise StopPropagation
+
+
+@app.on_message(filters.command(["cancel"]) & filters.private)
+async def cancel_welcome_session(client: Client, message: Message):
+    key = _key(message)
+    if key in _PENDING_SETWELCOME:
+        _PENDING_SETWELCOME.pop(key, None)
+        return await message.reply_text("❌ Welcome photo setting ကို ရပ်လိုက်ပါပြီ။")
 
 
 @app.on_message(filters.command(["delwelcome", "deletewelcome", "removewelcome"]))
 async def delete_welcome_photo(client: Client, message: Message):
     if not _is_admin(message):
         return await message.reply_text("⛔ Only the owner or sudo users can change the welcome photo.")
+    key = _key(message)
+    if key is not None:
+        _PENDING_SETWELCOME.pop(key, None)
     try:
         await onoffdb.update_one(
             {"key": WELCOME_KEY},
-            {"$set": {"value": "disabled", "updated_by": message.from_user.id}},
+            {"$set": {"value": "disabled", "updated_by": message.from_user.id, "updated_at": time.time()}},
             upsert=True,
         )
         await message.reply_text(
@@ -81,8 +159,12 @@ async def delete_welcome_photo(client: Client, message: Message):
 async def reset_welcome_photo(client: Client, message: Message):
     if not _is_admin(message):
         return await message.reply_text("⛔ Only the owner or sudo users can change the welcome photo.")
+    key = _key(message)
+    if key is not None:
+        _PENDING_SETWELCOME.pop(key, None)
     try:
-        await onoffdb.delete_one({"key": WELCOME_KEY})
+        # delete_many handles stale duplicate rows from earlier deployments too.
+        await onoffdb.delete_many({"key": WELCOME_KEY})
         await message.reply_text(
             "♻️ Welcome photo ကို default config photo သို့ reset လုပ်ပြီးပါပြီ။",
             parse_mode=enums.ParseMode.HTML,
