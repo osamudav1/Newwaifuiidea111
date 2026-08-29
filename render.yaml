@@ -3,7 +3,7 @@ services:
     name: YUKIWAFUS
     healthCheckPath: /health
     runtime: python
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install --upgrade --force-reinstall -r requirements.txt
     startCommand: python3 -m YUKIWAFUS
     envVars:
       - key: API_ID
