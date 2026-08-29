@@ -6,7 +6,12 @@ from pyrogram.types import Message
 import config
 from YUKIWAFUS import app
 from YUKIWAFUS.Logging import LOGGER
-from YUKIWAFUS.database.Mangodb import onoffdb
+
+
+def _get_onoffdb():
+    """Load the settings collection only when a welcome command is used."""
+    from YUKIWAFUS.database.Mangodb import onoffdb
+    return onoffdb
 
 WELCOME_KEY = "welcome_photo"
 SESSION_TTL = 300
@@ -43,6 +48,7 @@ def _pending_is_active(key: tuple[int, int] | None) -> bool:
 
 async def _current_photo():
     try:
+        onoffdb = _get_onoffdb()
         override = await onoffdb.find_one({"key": WELCOME_KEY})
         if override is not None:
             value = str(override.get("value", "")).strip()
@@ -56,6 +62,7 @@ async def _current_photo():
 
 async def _save_photo(message: Message, photo_file_id: str):
     try:
+        onoffdb = _get_onoffdb()
         await onoffdb.update_one(
             {"key": WELCOME_KEY},
             {
@@ -141,6 +148,7 @@ async def delete_welcome_photo(client: Client, message: Message):
     if key is not None:
         _PENDING_SETWELCOME.pop(key, None)
     try:
+        onoffdb = _get_onoffdb()
         await onoffdb.update_one(
             {"key": WELCOME_KEY},
             {"$set": {"value": "disabled", "updated_by": message.from_user.id, "updated_at": time.time()}},
@@ -163,6 +171,7 @@ async def reset_welcome_photo(client: Client, message: Message):
     if key is not None:
         _PENDING_SETWELCOME.pop(key, None)
     try:
+        onoffdb = _get_onoffdb()
         # delete_many handles stale duplicate rows from earlier deployments too.
         await onoffdb.delete_many({"key": WELCOME_KEY})
         await message.reply_text(
