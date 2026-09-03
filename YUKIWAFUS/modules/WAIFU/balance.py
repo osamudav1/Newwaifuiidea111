@@ -12,8 +12,8 @@ from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import balancedb, usersdb
 from YUKIWAFUS.utils.helpers import sc
 
-CURRENCY      = "Sakura"
-CURRENCY_ICON = "🌸"
+CURRENCY      = "$"
+CURRENCY_ICON = "💵"
 
 pay_lock: set = set()
 
@@ -43,7 +43,7 @@ async def set_coins(user_id: int, amount: int) -> int:
 
 
 def fmt(amount: int) -> str:
-    return f"{amount:,} {CURRENCY_ICON} <b>{CURRENCY}</b>"
+    return f"<b>{CURRENCY}{amount:,}</b>"
 
 
 def mention(user) -> str:
@@ -68,6 +68,10 @@ async def balance_cmd(client: Client, message: Message):
         InlineKeyboardButton(
             f"🌸 {sc('My Harem')}",
             switch_inline_query_current_chat=f"col.{target.id}",
+        ),
+        InlineKeyboardButton(
+            "💵 ငွေဖြည့်ရန်",
+            callback_data="deposit_start",
         ),
     ]])
 
@@ -316,7 +320,7 @@ async def bal_top_cb(client: Client, cq):
             name = escape(u.first_name)
         except Exception:
             name = str(doc["user_id"])
-        text += f"{medal} <b>{name}</b> — {doc['coins']:,} {CURRENCY_ICON}\n"
+        text += f"{medal} <b>{name}</b> — {CURRENCY}{doc['coins']:,}\n"
 
     await cq.message.reply_text(text, parse_mode=enums.ParseMode.HTML)
     await cq.answer()
