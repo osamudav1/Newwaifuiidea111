@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import re
+import secrets
 from typing import Dict
 
 from pyrogram import Client, enums, filters
@@ -14,7 +15,7 @@ from YUKIWAFUS.modules.WAIFU.balance import add_coins, fmt
 # A short-lived in-memory state is sufficient here: the receipt itself is sent
 # directly to Telegram and never stored in the bot process.
 pending_deposits: Dict[int, int] = {}
-processed_deposits: set[tuple[int, int]] = set()
+processed_deposits: set[str] = set()
 
 OWNER_USERS = list(dict.fromkeys(config.SUDO_USERS + ([config.OWNER_ID] if config.OWNER_ID else [])))
 
@@ -114,9 +115,10 @@ async def deposit_receipt(client: Client, message: Message):
         f"💰 ပမာဏ: <b>${amount:,}</b>\n\n"
         "ပြေစာကို စစ်ဆေးပြီး Approve သို့မဟုတ် Reject ကိုနှိပ်ပါ။"
     )
+    request_id = secrets.token_hex(6)
     keyboard = InlineKeyboardMarkup([[
-        InlineKeyboardButton("✅ Approve", callback_data=f"deposit_approve:{user.id}:{amount}"),
-        InlineKeyboardButton("❌ Reject", callback_data=f"deposit_reject:{user.id}:{amount}"),
+        InlineKeyboardButton("✅ Approve", callback_data=f"deposit_approve:{request_id}:{user.id}:{amount}"),
+        InlineKeyboardButton("❌ Reject", callback_data=f"deposit_reject:{request_id}:{user.id}:{amount}"),
     ]])
 
     delivered = 0
@@ -144,14 +146,14 @@ async def deposit_receipt(client: Client, message: Message):
         )
 
 
-@app.on_callback_query(filters.regex(r"^deposit_(approve|reject):(\d+):(\d+)$"))
+@app.on_callback_query(filters.regex(r"^deposit_(approve|reject):([a-f0-9]+):(\d+):(\d+)$"))
 async def deposit_decision(client: Client, callback_query):
     if callback_query.from_user.id not in OWNER_USERS:
         return await callback_query.answer("Owner/Admin သာ ဆုံးဖြတ်နိုင်ပါသည်။", show_alert=True)
 
-    match = re.match(r"^deposit_(approve|reject):(\d+):(\d+)$", callback_query.data)
-    decision, user_id, amount = match.group(1), int(match.group(2)), int(match.group(3))
-    deposit_key = (user_id, amount)
+    match = re.match(r"^deposit_(approve|reject):([a-f0-9]+):(\d+):(\d+)$", callback_query.data)
+    decision, request_id, user_id, amount = match.group(1), match.group(2), int(match.group(3)), int(match.group(4))
+    deposit_key = request_id
     if deposit_key in processed_deposits:
         return await callback_query.answer("ဤတောင်းခံမှုကို ဆုံးဖြတ်ပြီးသားဖြစ်ပါသည်။", show_alert=True)
     processed_deposits.add(deposit_key)
