@@ -64,6 +64,11 @@ UPDATE_CHANNEL  = _str("UPDATE_CHANNEL")
 # Optional fallback only; the owner can configure the channel from DM with
 # /setbackupchannel, so this does not need to be present in Render env.
 BACKUP_CHANNEL  = _int("BACKUP_CHANNEL")
+# Game access: set one or more Telegram group IDs, or use +setgamegroup in the target group.
+AUTHORIZED_GROUP_ID = _int("AUTHORIZED_GROUP_ID")
+AUTHORIZED_GROUPS   = _list("AUTHORIZED_GROUPS")
+if AUTHORIZED_GROUP_ID and AUTHORIZED_GROUP_ID not in AUTHORIZED_GROUPS:
+    AUTHORIZED_GROUPS.append(AUTHORIZED_GROUP_ID)
 
 # ── Waifu API ─────────────────────────────────────────────────────────────────
 WAIFU_API_URL   = _str("WAIFU_API_URL", "YUKI_027d60ef7a1041771d0791836260daf7")

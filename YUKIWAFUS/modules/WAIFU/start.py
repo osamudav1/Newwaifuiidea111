@@ -183,6 +183,7 @@ def _group_panel(bot_username: str = "") -> list:
         btn("˹ 𝐃ᴍ ᴍᴇ ˼",
             url=f"https://t.me/{bot_username}?start=hi" if bot_username else None,
             style="success", emoji_id="5249244862359812334"),
+        btn("🎮 Games", callback_data="games_menu", style="primary"),
         btn("˹ 𝐒ᴜᴘᴘᴏʀᴛ ˼",
             url=config.SUPPORT_CHAT, style="danger", emoji_id="5206523956537865948"),
     )]
