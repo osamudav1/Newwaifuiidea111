@@ -9,6 +9,7 @@ from pyrogram.types import (
 )
 
 from YUKIWAFUS import app
+from YUKIWAFUS.Logging import LOGGER
 from YUKIWAFUS.database.Mangodb import (
     collectiondb,
     balancedb,
@@ -16,6 +17,7 @@ from YUKIWAFUS.database.Mangodb import (
     chat_guessdb,
     chatsdb,
 )
+from YUKIWAFUS.utils.cards import card_snapshot
 from YUKIWAFUS.utils.helpers import sc
 
 from YUKIWAFUS.modules.WAIFU.spawn import active_spawns, _blocked_users
@@ -93,7 +95,7 @@ async def _add_to_collection(user_id: int, username: str, first_name: str, waifu
         {"user_id": user_id},
         {
             "$set":  {"username": username, "first_name": first_name},
-            "$push": {"waifus": waifu},
+            "$push": {"waifus": card_snapshot(waifu)},
         },
         upsert=True,
     )
@@ -272,6 +274,15 @@ async def guess_handler(client: Client, message: Message):
                 parse_mode=enums.ParseMode.HTML,
                 reply_markup=keyboard,
             )
+
+        # Both times come from Telegram, so bot-side lag does not affect this.
+        spawned_at = waifu.get("spawned_at")
+        if spawned_at and message.date:
+            try:
+                from YUKIWAFUS.modules.ADMIN.moderation import record_catch_speed
+                await record_catch_speed(client, message, (message.date - spawned_at).total_seconds())
+            except Exception as exc:
+                LOGGER.exception("Anti auto-bot check failed: %s", exc)
 
     # ── Wrong ─────────────────────────────────────────────────────────────────
     else:

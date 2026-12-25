@@ -12,7 +12,7 @@ import importlib
 import inspect
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
@@ -133,7 +133,7 @@ async def fake_telegram_post(method, payload, files=None):
     body = payload.get("caption") or payload.get("text") or ""
     buttons = [b for row in payload.get("reply_markup", {}).get("inline_keyboard", []) for b in row]
     if "<emoji" in body or "<spoiler" in body or any(
-        not (b.get("url") or b.get("callback_data")) for b in buttons
+        not (b.get("url") or b.get("callback_data") or b.get("copy_text")) for b in buttons
     ):
         errors.append(f"Bot API would reject {method}: {buttons or body[:60]}")
     return {"ok": True, "result": {"message_id": 5}}
@@ -359,6 +359,52 @@ async def main():
     spawn.active_spawns[GROUP] = {"waifu_id": 3, "name": "Emilia", "img_url": "FILEID"}
     await say("/guess Emilia", BOB, GROUP)
     assert await cards(BOB) == [2, 3]
+
+    # /w and .w on the spawned card
+    spawn.active_spawns[GROUP] = {"waifu_id": 86, "name": "Mitsuri Kanroji",
+                                  "rarity": "Rare", "img_url": "FILEID", "message_id": 77}
+    for command in ("/w", ".w"):
+        await say(command, BOB, GROUP, reply_to=message(None, 999, GROUP, mid=77, photo=True))
+        reply = sent("sendMessage")[0]
+        assert "Mitsuri Kanroji" in reply["text"] and "<b>ID :</b> 86" in reply["text"], reply
+        copies = [b["copy_text"]["text"] for b in reply["reply_markup"]["inline_keyboard"][0]]
+        assert copies == ["/guess Mitsuri", "/guess Mitsuri Kanroji"], copies
+    await say(".w", BOB, GROUP, reply_to=message(None, 999, GROUP, mid=78))
+    assert "Mitsuri" not in sent("sendMessage")[0]["text"]
+    spawn.active_spawns.pop(GROUP)
+
+    # anti auto-bot: 5 fast catches in a row ban; a slow one restarts the count
+    from YUKIWAFUS.modules.WAIFU import guess
+
+    async def catch(uid, seconds):
+        guess.cooldowns.clear()
+        guess.guessed_chats.clear()  # normally done by spawn_waifu
+        spawn._blocked_users.clear()  # the chat spam limit is not under test
+        spawn._user_timestamps.clear()
+        spawn.active_spawns[GROUP] = {
+            "waifu_id": 3, "name": "Emilia", "img_url": "FILEID", "message_id": 77,
+            "added_by": "x", "spawned_at": datetime.now() - timedelta(seconds=seconds)}
+        await say("/guess Emilia", uid, GROUP, mid=500)
+
+    carol = 333
+    for seconds in (1, 2, 3, 1, 20, 1, 1, 1, 1):
+        await catch(carol, seconds)
+    assert not await db.gbansdb.find_one({"user_id": carol})
+    await catch(carol, 2)
+    ban = await db.gbansdb.find_one({"user_id": carol})
+    assert ban and ban["duration_days"] == 7, ban
+    notices = {kw["chat_id"]: kw["text"] for kw in sent("send_message")}
+    assert "AUTO BAN" in notices[GROUP] and "Reason" in notices[GROUP], notices
+    assert str(GROUP) in notices[OWNER] and "https://t.me/c/1234567890/" in notices[OWNER], notices
+    stored = (await db.collectiondb.find_one({"user_id": carol}))["waifus"][0]
+    assert not {"added_by", "message_id", "spawned_at"} & set(stored), stored
+    assert "guess_handler" not in await say("/guess x", carol, GROUP), "banned user not blocked"
+    for _ in range(6):
+        await catch(OWNER, 1)
+    assert not await db.gbansdb.find_one({"user_id": OWNER})
+
+    await db.ensure_indexes()
+    assert "waifus.waifu_id_1" in await db.collectiondb.index_information()
 
     # inline search, including a card stored as a Telegram file_id
     await db.waifudb.insert_one({"waifu_id": 4, "name": "File", "img_url": "AgACAgFILE"})

@@ -37,6 +37,7 @@ USER = [
 
 # Only work inside a group.
 GROUP_ONLY = [
+    ("w", "card ကို reply ထောက်ပြီး နာမည်ကြည့်ရန်"),
     ("battle", "reply ထောက်ပြီး battle ခေါ်ရန်"),
     ("ctop", "ထိပ်တန်း group များ"),
 ]

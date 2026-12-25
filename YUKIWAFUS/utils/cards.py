@@ -3,6 +3,20 @@
 from YUKIWAFUS.database.Mangodb import collectiondb
 
 _ID_FIELDS = ("waifu_id", "id", "_id")
+# Only needed on the master card or while a card is spawned, not per owned copy.
+_UNUSED_FIELDS = ("added_by", "added_by_id", "date", "message_id", "chat_id", "spawned_at")
+
+
+def card_snapshot(card: dict) -> dict:
+    """The compact copy of a card that is stored in a user's collection."""
+    slim = {k: v for k, v in card.items() if k not in _UNUSED_FIELDS and v not in (None, "")}
+    if "waifu_id" in slim or "id" in slim:
+        slim.pop("_id", None)
+    if "name" in slim:
+        slim.pop("character_name", None)
+    if "event" in slim:
+        slim.pop("event_tag", None)
+    return slim
 
 
 def same_id(a, b) -> bool:

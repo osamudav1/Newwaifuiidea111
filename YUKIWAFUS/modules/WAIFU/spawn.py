@@ -232,6 +232,7 @@ async def spawn_waifu(client: Client, chat_id: int):
             "message_id": msg.id,
             "chat_id":    chat_id,
             "timestamp":  time.time(),
+            "spawned_at": msg.date,
         }
 
         await asyncio.sleep(SPAWN_TIMEOUT)

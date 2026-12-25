@@ -55,7 +55,8 @@ async def _find_waifu(raw_id: str) -> dict | None:
     # A guessed card is stored in user collections. This fallback makes
     # `/check` work even when the public API list is paginated or unavailable.
     try:
-        async for user in collectiondb.find({"waifus": {"$exists": True}}):
+        owned = {"$or": [{"waifus.waifu_id": {"$in": values}}, {"waifus.id": {"$in": values}}]}
+        async for user in collectiondb.find(owned):
             for card in user.get("waifus", []):
                 if str(card.get("waifu_id", "")) in {str(value) for value in values}:
                     return card
@@ -87,7 +88,11 @@ def _card_matches(card: dict, raw_id: str, waifu: dict) -> bool:
 async def _catcher_stats(raw_id: str, waifu: dict) -> tuple[int, list[tuple[str, int]]]:
     counts: dict[str, dict] = {}
     try:
-        async for user in collectiondb.find({"waifus": {"$exists": True}}):
+        values = _id_values(raw_id)
+        owners = [{"waifus.waifu_id": {"$in": values}}, {"waifus.id": {"$in": values}}]
+        if waifu.get("name"):
+            owners.append({"waifus.name": waifu["name"]})
+        async for user in collectiondb.find({"$or": owners}):
             for card in user.get("waifus", []):
                 if not _card_matches(card, raw_id, waifu):
                     continue
