@@ -60,3 +60,30 @@ blacklistdb   = mongodb.blacklist_chats
 authdb        = mongodb.auth_users
 notesdb       = mongodb.notes
 filtersdb     = mongodb.filters
+
+
+# ── Indexes ───────────────────────────────────────────────────────────────────
+# Not unique: older data may already hold duplicates.
+_INDEXES = (
+    (waifudb, "waifu_id"),
+    (collectiondb, "user_id"),
+    (collectiondb, "waifus.waifu_id"),
+    (collectiondb, "waifus.id"),
+    (collectiondb, "waifus.name"),
+    (usersdb, "user_id"),
+    (chatsdb, "chat_id"),
+    (gbansdb, "user_id"),
+    (balancedb, "user_id"),
+    (game_statsdb, "user_id"),
+    (chat_guessdb, [("chat_id", 1), ("user_id", 1)]),
+    (favdb, "user_id"),
+)
+
+
+async def ensure_indexes() -> None:
+    """Make lookups stay fast as data grows. Safe to run on every start."""
+    for collection, keys in _INDEXES:
+        try:
+            await collection.create_index(keys)
+        except Exception as exc:
+            LOGGER.warning("Index on %s not created: %s", collection.name, exc)

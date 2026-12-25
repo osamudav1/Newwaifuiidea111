@@ -9,7 +9,7 @@ from pyrogram.types import Message
 import config
 from YUKIWAFUS import app
 from YUKIWAFUS.Logging import LOGGER
-from YUKIWAFUS.database.Mangodb import gbansdb
+from YUKIWAFUS.database.Mangodb import game_statsdb, gbansdb
 from YUKIWAFUS.utils.helpers import sc
 
 
@@ -18,6 +18,11 @@ _OWNER_FILTER = filters.user(config.OWNER_ID)
 _PENDING_GBANS: dict[tuple[int, int], dict] = {}
 _PENDING_TTL_SECONDS = 15 * 60
 _EXPIRY_TASK: asyncio.Task | None = None
+
+# Anti auto-bot: this many catches in a row, each this fast, means a ban.
+FAST_CATCH_SECONDS = 3
+FAST_CATCH_LIMIT = 5
+AUTO_BAN_DAYS = 7
 
 
 async def _expired_ban_worker() -> None:
@@ -95,6 +100,87 @@ def _status_text(
         f"📝 Reason: {reason}\n\n"
         "Only <code>/check</code> is available."
     )
+
+
+def _message_link(chat, message_id: int) -> str:
+    username = getattr(chat, "username", None)
+    if username:
+        return f"https://t.me/{username}/{message_id}"
+    return f"https://t.me/c/{str(chat.id).removeprefix('-100')}/{message_id}"
+
+
+async def record_catch_speed(client: Client, message: Message, seconds: float) -> bool:
+    """Track how fast a user catches cards; ban them if it looks automated."""
+    user = message.from_user
+    if user.id == config.OWNER_ID or user.id in config.SUDO_USERS:
+        return False
+    if seconds > FAST_CATCH_SECONDS:
+        await game_statsdb.update_one({"user_id": user.id}, {"$set": {"fast_catches": []}}, upsert=True)
+        return False
+
+    stats = await game_statsdb.find_one_and_update(
+        {"user_id": user.id},
+        {"$push": {"fast_catches": int(seconds)}},
+        upsert=True,
+        return_document=True,
+    )
+    times = (stats or {}).get("fast_catches", [])
+    if len(times) < FAST_CATCH_LIMIT:
+        return False
+
+    times_text = ", ".join(f"{value}s" for value in times[-FAST_CATCH_LIMIT:])
+    reason = (
+        f"Auto bot သံသယ — ကဒ် {FAST_CATCH_LIMIT} ကြိမ်ဆက်တိုက်ကို "
+        f"{FAST_CATCH_SECONDS} စက္ကန့်အတွင်း ကောက်ထားပါတယ် ({times_text})"
+    )
+    now = datetime.now(timezone.utc)
+    await gbansdb.update_one(
+        {"user_id": user.id},
+        {"$set": {
+            "user_id": user.id,
+            "banned_by": "auto",
+            "banned_at": now,
+            "duration_days": AUTO_BAN_DAYS,
+            "expires_at": now + timedelta(days=AUTO_BAN_DAYS),
+            "permanent": False,
+            "reason": reason,
+        }},
+        upsert=True,
+    )
+    await game_statsdb.update_one({"user_id": user.id}, {"$set": {"fast_catches": []}})
+    _ensure_expiry_worker()
+
+    who = (
+        f"👤 Name : <a href='tg://user?id={user.id}'>{_display_name(user)}</a>\n"
+        f"🆔 Id : <code>{user.id}</code>\n"
+        "🤖 Banned by : Bot Anti Auto Ban system\n"
+        f"⏳ Time : {AUTO_BAN_DAYS} days\n"
+        f"📝 Reason : {reason}"
+    )
+    link = None
+    try:
+        notice = await client.send_message(
+            message.chat.id,
+            "🚫 <b>AUTO BAN</b>\n\n" + who,
+            parse_mode=enums.ParseMode.HTML,
+        )
+        link = _message_link(message.chat, notice.id)
+    except Exception as exc:
+        LOGGER.warning("Auto ban notice not sent to the group: %s", exc)
+    try:
+        await client.send_message(
+            config.OWNER_ID,
+            "🚨 <b>Auto Ban noti</b>\n\n"
+            f"{who}\n\n"
+            f"👥 Group : {escape(message.chat.title or 'Unknown')}\n"
+            f"🆔 Group id : <code>{message.chat.id}</code>\n"
+            f"🔗 Message : {link or 'group ထဲ စာမပို့နိုင်ပါ'}\n\n"
+            f"ပြန်ဖြေရန် : <code>/ungban {user.id}</code>",
+            parse_mode=enums.ParseMode.HTML,
+        )
+    except Exception as exc:
+        LOGGER.warning("Auto ban noti not sent to the owner: %s", exc)
+    return True
 
 
 @app.on_message(filters.command("gban") & _OWNER_FILTER)

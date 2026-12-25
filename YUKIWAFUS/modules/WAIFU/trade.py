@@ -14,7 +14,7 @@ from pyrogram.types import (
 import config
 from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import collectiondb, tradedb
-from YUKIWAFUS.utils.cards import remove_one_waifu
+from YUKIWAFUS.utils.cards import card_snapshot, remove_one_waifu
 from YUKIWAFUS.utils.helpers import sc
 
 TRADE_TIMEOUT = 600   # 10 minutes
@@ -61,7 +61,7 @@ async def add_waifu_to_collection(user_id: int, username: str, first_name: str, 
         {"user_id": user_id},
         {
             "$set":  {"username": username or "", "first_name": first_name},
-            "$push": {"waifus": waifu},
+            "$push": {"waifus": card_snapshot(waifu)},
         },
         upsert=True,
     )

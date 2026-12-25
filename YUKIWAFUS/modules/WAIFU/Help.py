@@ -64,6 +64,8 @@ _HELP = {
         "<b>/hclaim</b> — <code>ᴄʟᴀɪᴍ ʏᴏᴜʀ ᴅᴀɪʟʏ ᴡᴀɪғᴜ + ᴄᴏɪɴs</code>\n"
         "<emoji id='6294063539069917326'>⚡</emoji> "
         "<b>/guess</b> <code>&lt;name&gt;</code> — <code>ɢᴜᴇss sᴘᴀᴡɴᴇᴅ ᴡᴀɪғᴜ</code>\n"
+        "<emoji id='6294063539069917326'>🔎</emoji> "
+        "<b>/w</b> / <b>.w</b> — <code>ʀᴇᴘʟʏ ᴛᴏ ᴀ sᴘᴀᴡɴ ᴛᴏ sᴇᴇ ɪᴛs ɴᴀᴍᴇ</code>\n"
         "<emoji id='5249244862359812334'>📚</emoji> "
         "<b>/harem</b> — <code>ᴠɪᴇᴡ ʏᴏᴜʀ ᴡᴀɪғᴜ ᴄᴏʟʟᴇᴄᴛɪᴏɴ</code>\n"
         "<emoji id='6291837599254322363'>💖</emoji> "

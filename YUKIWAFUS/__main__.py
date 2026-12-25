@@ -76,6 +76,9 @@ async def init():
     except Exception as exc:
         _log.warning("Saved sudo users not loaded: %s", exc)
 
+    from YUKIWAFUS.database.Mangodb import ensure_indexes
+    await ensure_indexes()
+
     failed  = []
     loaded  = []
 
