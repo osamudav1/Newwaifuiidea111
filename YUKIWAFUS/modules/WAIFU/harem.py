@@ -15,8 +15,8 @@ from pyrogram.types import (
 )
 
 from YUKIWAFUS import app
-from YUKIWAFUS.database.Mangodb import collectiondb
-from YUKIWAFUS.utils.cards import same_id
+from YUKIWAFUS.database.Mangodb import collectiondb, usercardsdb
+from YUKIWAFUS.utils.cards import get_card
 
 # ── Rarity Map ────────────────────────────────────────────────────────────────
 RARITY_EMOJI = {
@@ -33,11 +33,12 @@ AUTO_DELETE = 180  # 3 minutes
 
 
 # ── DB Helpers ────────────────────────────────────────────────────────────────
-async def get_user_collection(user_id: int) -> list:
-    user = await collectiondb.find_one({"user_id": user_id})
-    if not user or "waifus" not in user:
-        return []
-    return user["waifus"]
+def _query(user_id: int, rarity: str | None = None) -> dict:
+    return {"user_id": user_id, **({"rarity": rarity} if rarity else {})}
+
+
+async def has_cards(user_id: int) -> bool:
+    return await usercardsdb.find_one({"user_id": user_id}, {"_id": 1}) is not None
 
 
 async def get_user_filter(user_id: int) -> str | None:
@@ -55,32 +56,23 @@ async def set_user_filter(user_id: int, rarity: str | None):
 
 # ── Harem Display ─────────────────────────────────────────────────────────────
 async def build_harem_text(
+    user_id: int,
     name: str,
-    waifus: list,
     page: int,
     filter_rarity: str | None,
-) -> tuple[str, int]:
-    """Returns (message_text, total_pages)"""
-
-    if filter_rarity:
-        waifus = [w for w in waifus if w.get("rarity") == filter_rarity]
-
-    # Sort by rarity then name
-    waifus = sorted(waifus, key=lambda x: (x.get("rarity", ""), x.get("name", "")))
-
-    # Deduplicate + count
-    counts = {}
-    unique = {}
-    for w in waifus:
-        wid = w.get("waifu_id", w.get("name"))
-        counts[wid] = counts.get(wid, 0) + 1
-        unique[wid] = w
-
-    unique_list = list(unique.values())
-    total_pages = max(1, math.ceil(len(unique_list) / ITEMS_PER_PAGE))
+) -> tuple[str, int, int]:
+    """Returns (message_text, total_pages, page). Reads only the shown page."""
+    query = _query(user_id, filter_rarity)
+    distinct = await usercardsdb.count_documents(query)
+    total_pages = max(1, math.ceil(distinct / ITEMS_PER_PAGE))
     page = max(0, min(page, total_pages - 1))
-
-    current = unique_list[page * ITEMS_PER_PAGE: (page + 1) * ITEMS_PER_PAGE]
+    current = await (
+        usercardsdb.find(query, {"_id": 0})
+        .sort([("rarity", 1), ("name", 1)])
+        .skip(page * ITEMS_PER_PAGE)
+        .limit(ITEMS_PER_PAGE)
+        .to_list(ITEMS_PER_PAGE)
+    )
 
     text = f"<b>🌸 {escape(name)}'s Harem — Page {page + 1}/{total_pages}</b>\n"
     if filter_rarity:
@@ -97,13 +89,11 @@ async def build_harem_text(
         emoji = RARITY_EMOJI.get(rarity, "◈")
         text += f"<b>{emoji} {rarity}</b>\n"
         for w in chars:
-            wid = w.get("waifu_id", w.get("name"))
-            count = counts.get(wid, 1)
             marker = " [🎞️]" if (w.get("video") or w.get("video_id") or w.get("video_url") or w.get("animation")) else ""
-            text += f"  ◈ {w['name']}{marker} ×{count}\n"
+            text += f"  ◈ {escape(str(w.get('name', 'Unknown')))}{marker} ×{w.get('count', 1)}\n"
         text += "\n"
 
-    return text, total_pages
+    return text, total_pages, page
 
 
 def build_harem_keyboard(
@@ -131,15 +121,19 @@ def build_harem_keyboard(
     return InlineKeyboardMarkup(keyboard)
 
 
-async def get_display_waifu(user_id: int, waifus: list) -> dict | None:
+async def get_display_waifu(user_id: int) -> dict | None:
     """Pick fav waifu for display, else random."""
-    user = await collectiondb.find_one({"user_id": user_id})
+    user = await collectiondb.find_one({"user_id": user_id}, {"favourites": 1})
     if user and user.get("favourites"):
-        fav_id = user["favourites"][0]
-        fav = next((w for w in waifus if same_id(w.get("waifu_id", w.get("name")), fav_id)), None)
+        fav = await get_card(user_id, user["favourites"][0])
         if fav:
             return fav
-    return random.choice(waifus) if waifus else None
+    distinct = await usercardsdb.count_documents({"user_id": user_id})
+    if not distinct:
+        return None
+    found = await usercardsdb.find({"user_id": user_id}, {"_id": 0}).skip(
+        random.randrange(distinct)).limit(1).to_list(1)
+    return found[0] if found else None
 
 
 # ── /harem Command ────────────────────────────────────────────────────────────
@@ -164,14 +158,13 @@ async def harem_handler(client: Client, message: Message):
 
 async def send_harem(message: Message, user_id: int, name: str) -> bool:
     """Reply with the user's harem; False when it is empty."""
-    waifus = await get_user_collection(user_id)
-    if not waifus:
+    if not await has_cards(user_id):
         return False
 
     filter_rarity = await get_user_filter(user_id)
-    text, total_pages = await build_harem_text(name, waifus, 0, filter_rarity)
+    text, total_pages, _ = await build_harem_text(user_id, name, 0, filter_rarity)
     keyboard = build_harem_keyboard(0, total_pages, user_id, filter_rarity)
-    display = await get_display_waifu(user_id, waifus)
+    display = await get_display_waifu(user_id)
 
     msg = None
     if display and display.get("img_url"):
@@ -226,13 +219,12 @@ async def harem_callback(client: Client, cq: CallbackQuery):
     user = await client.get_users(user_id)
     name = user.first_name
 
-    waifus = await get_user_collection(user_id)
-    if not waifus:
+    if not await has_cards(user_id):
         return await cq.answer("No waifus found!", show_alert=True)
 
-    text, total_pages = await build_harem_text(name, waifus, page, filter_rarity)
+    text, total_pages, page = await build_harem_text(user_id, name, page, filter_rarity)
     keyboard = build_harem_keyboard(page, total_pages, user_id, filter_rarity)
-    display = await get_display_waifu(user_id, waifus)
+    display = await get_display_waifu(user_id)
 
     try:
         if display and display.get("img_url"):
@@ -312,7 +304,6 @@ async def set_rarity_callback(client: Client, cq: CallbackQuery):
 
     label = f"{RARITY_EMOJI.get(filter_rarity, '')} {filter_rarity}" if filter_rarity else "All Rarities"
     # Show the filtered harem in place so the user can page or filter again.
-    waifus = await get_user_collection(user_id)
-    text, total_pages = await build_harem_text(cq.from_user.first_name, waifus, 0, filter_rarity)
+    text, total_pages, _ = await build_harem_text(user_id, cq.from_user.first_name, 0, filter_rarity)
     await _edit_body(cq, text, build_harem_keyboard(0, total_pages, user_id, filter_rarity))
     await cq.answer(f"Filter → {label}", show_alert=False)

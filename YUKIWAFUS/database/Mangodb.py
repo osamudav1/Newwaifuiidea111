@@ -33,6 +33,7 @@ sudoersdb     = mongodb.sudoers
 waifudb       = mongodb.waifus          # all waifu characters
 collectiondb  = mongodb.user_collection # user waifu collections
 haremdb       = mongodb.harem
+usercardsdb   = mongodb.user_cards      # one row per (user, card) with a count
 favdb         = mongodb.favourites
 
 # Economy
@@ -67,9 +68,9 @@ filtersdb     = mongodb.filters
 _INDEXES = (
     (waifudb, "waifu_id"),
     (collectiondb, "user_id"),
-    (collectiondb, "waifus.waifu_id"),
-    (collectiondb, "waifus.id"),
-    (collectiondb, "waifus.name"),
+    (collectiondb, "card_total"),
+    (usercardsdb, [("user_id", 1), ("rarity", 1), ("name", 1)]),
+    (usercardsdb, [("card", 1), ("count", -1)]),
     (usersdb, "user_id"),
     (chatsdb, "chat_id"),
     (gbansdb, "user_id"),
@@ -82,6 +83,16 @@ _INDEXES = (
 
 async def ensure_indexes() -> None:
     """Make lookups stay fast as data grows. Safe to run on every start."""
+    try:
+        await usercardsdb.create_index([("user_id", 1), ("card", 1)], unique=True)
+    except Exception as exc:
+        LOGGER.warning("Unique card index not created: %s", exc)
+    # The old card array is now only a backup; its indexes just take space.
+    for name in ("waifus.waifu_id_1", "waifus.id_1", "waifus.name_1"):
+        try:
+            await collectiondb.drop_index(name)
+        except Exception:
+            pass
     for collection, keys in _INDEXES:
         try:
             await collection.create_index(keys)

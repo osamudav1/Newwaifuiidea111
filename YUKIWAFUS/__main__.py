@@ -78,6 +78,9 @@ async def init():
 
     from YUKIWAFUS.database.Mangodb import ensure_indexes
     await ensure_indexes()
+    # Before the card handlers load, so nothing changes cards while they move.
+    from YUKIWAFUS.database.migrate_cards import migrate_cards
+    report = await migrate_cards()
 
     failed  = []
     loaded  = []
@@ -160,6 +163,26 @@ async def init():
             )
         except Exception:
             pass
+
+    async def report_migration(result):
+        if not (config.OWNER_ID and (result["users"] or result["failed"])):
+            return
+        text = f"Card data ကူးပြောင်းပြီး: user {result['users']} ယောက်, card {result['cards']} ခု။"
+        if result["failed"]:
+            ids = ", ".join(str(i) for i in result["failed"][:20])
+            text += f"\nမအောင်မြင်တဲ့ user {len(result['failed'])} ယောက်: {ids}"
+        try:
+            await app.send_message(config.OWNER_ID, text)
+        except Exception as exc:
+            _log.warning("Migration report not sent: %s", exc)
+
+    async def sweep_again():
+        # The previous instance may still have been running during startup.
+        await asyncio.sleep(120)
+        await report_migration(await migrate_cards())
+
+    await report_migration(report)
+    sweeper = asyncio.create_task(sweep_again())
 
     from pyrogram import idle
 

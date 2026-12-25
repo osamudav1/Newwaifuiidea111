@@ -13,8 +13,8 @@ from pyrogram.types import (
 
 import config
 from YUKIWAFUS import app
-from YUKIWAFUS.database.Mangodb import collectiondb, tradedb
-from YUKIWAFUS.utils.cards import card_snapshot, remove_one_waifu
+from YUKIWAFUS.database.Mangodb import tradedb
+from YUKIWAFUS.utils.cards import add_card, get_card, remove_one_waifu
 from YUKIWAFUS.utils.helpers import sc
 
 TRADE_TIMEOUT = 600   # 10 minutes
@@ -43,27 +43,6 @@ def waifu_line(waifu: dict) -> str:
     return (
         f"📛 <b>{escape(waifu.get('name', 'Unknown'))}</b> "
         f"{emoji} <code>{rarity}</code>"
-    )
-
-
-async def get_waifu_from_collection(user_id: int, waifu_id: str) -> dict | None:
-    user = await collectiondb.find_one({"user_id": user_id})
-    if not user:
-        return None
-    for w in user.get("waifus", []):
-        if str(w.get("waifu_id", w.get("id", ""))) == waifu_id or str(w.get("_id", "")) == waifu_id:
-            return w
-    return None
-
-
-async def add_waifu_to_collection(user_id: int, username: str, first_name: str, waifu: dict):
-    await collectiondb.update_one(
-        {"user_id": user_id},
-        {
-            "$set":  {"username": username or "", "first_name": first_name},
-            "$push": {"waifus": card_snapshot(waifu)},
-        },
-        upsert=True,
     )
 
 
@@ -151,7 +130,7 @@ async def trade_cmd(client: Client, message: Message):
         )
 
     # Validate both waifus
-    waifu_a = await get_waifu_from_collection(user_a.id, waifu_id_a)
+    waifu_a = await get_card(user_a.id, waifu_id_a)
     if not waifu_a:
         return await message.reply_text(
             f"<blockquote>"
@@ -161,7 +140,7 @@ async def trade_cmd(client: Client, message: Message):
             parse_mode=enums.ParseMode.HTML,
         )
 
-    waifu_b = await get_waifu_from_collection(user_b.id, waifu_id_b)
+    waifu_b = await get_card(user_b.id, waifu_id_b)
     if not waifu_b:
         return await message.reply_text(
             f"<blockquote>"
@@ -312,7 +291,7 @@ async def _execute_trade(client, cq, doc, user_a, user_b):
     # Swap only if both cards are still there.
     failed = not await remove_one_waifu(doc["user_a_id"], doc["waifu_id_a"])
     if not failed and not await remove_one_waifu(doc["user_b_id"], doc["waifu_id_b"]):
-        await add_waifu_to_collection(
+        await add_card(
             doc["user_a_id"], user_a.username or "", user_a.first_name, doc["waifu_a"]
         )
         failed = True
@@ -322,13 +301,13 @@ async def _execute_trade(client, cq, doc, user_a, user_b):
         )
         return
 
-    await add_waifu_to_collection(
+    await add_card(
         doc["user_b_id"],
         user_b.username or "",
         user_b.first_name,
         doc["waifu_a"],
     )
-    await add_waifu_to_collection(
+    await add_card(
         doc["user_a_id"],
         user_a.username or "",
         user_a.first_name,

@@ -38,18 +38,9 @@ def _medal(i: int) -> str:
 # ══════════════════════════════════════════════════════════════════════════════
 
 async def _fetch_waifus() -> str:
-    pipeline = [
-        {
-            "$project": {
-                "user_id":    1,
-                "first_name": 1,
-                "waifu_count": {"$size": {"$ifNull": ["$waifus", []]}},
-            }
-        },
-        {"$sort":  {"waifu_count": -1}},
-        {"$limit": TOP_LIMIT},
-    ]
-    data = await collectiondb.aggregate(pipeline).to_list(TOP_LIMIT)
+    data = await collectiondb.find(
+        {"card_total": {"$gt": 0}}, {"user_id": 1, "first_name": 1, "card_total": 1}
+    ).sort("card_total", -1).limit(TOP_LIMIT).to_list(TOP_LIMIT)
 
     text = (
         f"<blockquote>"
@@ -64,7 +55,7 @@ async def _fetch_waifus() -> str:
     for i, doc in enumerate(data):
         uid   = doc.get("user_id", 0)
         name  = html.escape(doc.get("first_name", str(uid)))[:18]
-        count = doc.get("waifu_count", 0)
+        count = doc.get("card_total", 0)
         text += f"{_medal(i)} <a href='tg://user?id={uid}'><b>{name}</b></a> — {count} 🌸\n"
 
     return text

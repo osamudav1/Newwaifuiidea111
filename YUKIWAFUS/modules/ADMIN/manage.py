@@ -15,9 +15,10 @@ import config
 from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import (
     backupdb, balancedb, collectiondb, favdb, game_statsdb, gbansdb,
-    giftdb, haremdb, titlesdb, tradedb, usersdb, waifudb,
+    giftdb, haremdb, titlesdb, tradedb, usercardsdb, usersdb, waifudb,
 )
 from YUKIWAFUS.Logging import LOGGER
+from YUKIWAFUS.utils.cards import clear_cards, get_cards
 
 CONFIRM_TTL = 120
 RARITY_EMOJI = {
@@ -60,7 +61,7 @@ async def _owner_only(cq: CallbackQuery) -> bool:
 async def build_user_info(user) -> str:
     uid = user.id
     doc = await collectiondb.find_one({"user_id": uid}) or {}
-    cards = [c for c in doc.get("waifus", []) if c]
+    cards = await get_cards(uid)
     balance = await balancedb.find_one({"user_id": uid}) or {}
     stats = await game_statsdb.find({"user_id": uid}).to_list(None)
     total = lambda key: sum(int(d.get(key, 0) or 0) for d in stats)
@@ -74,9 +75,11 @@ async def build_user_info(user) -> str:
     if doc.get("equipped_title"):
         title = await titlesdb.find_one({"type": "catalog", "title_id": doc["equipped_title"]})
 
-    ids = [str(c.get("waifu_id", c.get("name", "?"))) for c in cards]
-    names = {str(c.get("waifu_id", c.get("name", "?"))): str(c.get("name", "Unknown")) for c in cards}
-    rarities = Counter(str(c.get("rarity", "Common")) for c in cards)
+    names = {c["card"]: str(c.get("name", "Unknown")) for c in cards}
+    total_cards = sum(c.get("count", 1) for c in cards)
+    rarities = Counter()
+    for c in cards:
+        rarities[str(c.get("rarity", "Common"))] += c.get("count", 1)
     rarity_lines = "\n".join(
         f"{RARITY_EMOJI.get(name, '◈')} {escape(name)} : <b>{count}</b>"
         for name, count in rarities.most_common()
@@ -85,8 +88,10 @@ async def build_user_info(user) -> str:
         f"• <code>{escape(str(f))}</code> {escape(names.get(str(f), ''))}"
         for f in doc.get("favourites", [])
     ) or "—"
+    newest = sorted(cards, key=lambda c: c.get("got_at") or 0, reverse=True)[:10]
     recent = "\n".join(
-        f"• <code>{escape(i)}</code> {escape(names[i])}" for i in ids[::-1][:10]
+        f"• <code>{escape(c['card'])}</code> {escape(names[c['card']])} ×{c.get('count', 1)}"
+        for c in newest
     ) or "—"
     last_claim = doc.get("last_claim")
 
@@ -113,7 +118,7 @@ async def build_user_info(user) -> str:
         f"(နိုင် {total('wins')} / ရှုံး {total('losses')})\n"
         f"✨ XP : <b>{total('xp'):,}</b>"
         f"</blockquote>\n"
-        f"<b>🎴 Harem : {len(cards)} ကတ် (မတူတာ {len(set(ids))})</b>\n"
+        f"<b>🎴 Harem : {total_cards} ကတ် (မတူတာ {len(cards)})</b>\n"
         f"<blockquote>{rarity_lines}</blockquote>\n"
         f"<b>💖 Favourites</b>\n<blockquote>{favourites}</blockquote>\n"
         f"<b>🆕 နောက်ဆုံးရ ၁၀ ကတ်</b>\n<blockquote>{recent}</blockquote>"
@@ -169,7 +174,7 @@ async def harem_delete_confirm(client: Client, cq: CallbackQuery):
         await cq.answer()
         return await cq.message.edit_text("⌛ အချိန်ကုန်ပါပြီ။ /cinfo ပြန်ရိုက်ပါ။")
 
-    await collectiondb.update_one({"user_id": user_id}, {"$set": {"waifus": [], "favourites": []}})
+    await clear_cards(user_id)
     await haremdb.delete_many({"user_id": user_id})
     await favdb.delete_many({"user_id": user_id})
     await cq.answer("Harem ဖျက်ပြီးပါပြီ။")
@@ -186,7 +191,7 @@ async def api_cmd(client: Client, message: Message):
             "Card အားလုံးဖျက်ရန် <code>/api all delete</code>", parse_mode=enums.ParseMode.HTML
         )
     cards = await waifudb.count_documents({})
-    holders = await collectiondb.count_documents({"waifus.0": {"$exists": True}})
+    holders = len(await usercardsdb.distinct("user_id"))
     await message.reply_text(
         f"⚠️ <b>Card အားလုံး ဖျက်မှာ သေချာပါသလား?</b>\n\n"
         f"🎴 Bot card : <b>{cards}</b>\n"
@@ -204,6 +209,7 @@ async def _backup_file() -> io.BytesIO:
         "collections": await collectiondb.find(
             {}, {"user_id": 1, "waifus": 1, "favourites": 1}
         ).to_list(None),
+        "user_cards": await usercardsdb.find({}).to_list(None),
         "harem": await haremdb.find({}).to_list(None),
         "favourites": await favdb.find({}).to_list(None),
     }
@@ -219,7 +225,7 @@ async def wipe_all_cards() -> None:
 
     active_spawns.clear()
     await waifudb.delete_many({})
-    await collectiondb.update_many({}, {"$set": {"waifus": [], "favourites": []}})
+    await clear_cards()
     for collection in (haremdb, favdb, tradedb, giftdb, backupdb):
         await collection.delete_many({})  # backupdb remembers IDs already sent
     trade_lock.clear()
