@@ -31,7 +31,6 @@ USER = [
     ("rank", "အဆင့်ဇယား"),
     ("level", "level နဲ့ XP"),
     ("battlestats", "battle မှတ်တမ်း"),
-    ("games", "ဂိမ်းများ"),
     ("botstats", "bot စာရင်းအင်း"),
     ("ping", "bot အခြေအနေ စစ်ရန်"),
 ]
@@ -75,6 +74,7 @@ SUDO = [
 OWNER = [
     ("addsudo", "sudo user ထည့်ရန်"),
     ("rmsudo", "sudo user ဖြုတ်ရန်"),
+    ("ccgift", "reply ထောက်ပြီး card ပေးရန် (card id)"),
     ("gban", "user ကို global ban"),
     ("ungban", "global ban ဖြုတ်ရန်"),
     ("edit", "waifu card ပြင်ရန်"),

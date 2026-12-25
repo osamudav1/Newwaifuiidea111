@@ -165,13 +165,22 @@ async def _send_titles_page(
         )
         await target.answer()
     else:
-        await target.reply_photo(
-            photo   = config.WAIFU_PICS[0],
-            caption = caption,
+        # Same picture as /start (set with /setwelcome).
+        from YUKIWAFUS.modules.WAIFU.start import _get_welcome_photo
+
+        card = dict(
+            caption      = caption,
             parse_mode   = enums.ParseMode.HTML,
             reply_markup = markup,
             has_spoiler  = True,
         )
+        photo = await _get_welcome_photo()
+        if photo:
+            try:
+                return await target.reply_photo(photo=photo, **card)
+            except Exception:
+                pass  # e.g. a file_id saved under another bot token
+        await target.reply_photo(photo=config.WAIFU_PICS[0], **card)
 
 
 @app.on_callback_query(filters.regex(r"^tp:(\d+):(\d+)$"))
