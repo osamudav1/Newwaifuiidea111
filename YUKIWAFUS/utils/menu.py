@@ -75,6 +75,8 @@ OWNER = [
     ("addsudo", "sudo user ထည့်ရန်"),
     ("rmsudo", "sudo user ဖြုတ်ရန်"),
     ("ccgift", "reply ထောက်ပြီး card ပေးရန် (card id)"),
+    ("cinfo", "reply ထောက်ပြီး user အချက်အလက် ကြည့်ရန်"),
+    ("api", "all delete = card အားလုံး ဖျက်ရန်"),
     ("gban", "user ကို global ban"),
     ("ungban", "global ban ဖြုတ်ရန်"),
     ("edit", "waifu card ပြင်ရန်"),
