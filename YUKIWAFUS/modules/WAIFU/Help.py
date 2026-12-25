@@ -158,6 +158,8 @@ _HELP = {
         "<b>/setwelcome</b> / <b>/delwelcome</b> / <b>/resetwelcome</b> — <code>ᴍᴀɴᴀɢᴇ ᴡᴇʟᴄᴏᴍᴇ ᴘʜᴏᴛᴏ</code>\n"
         "<emoji id='5262770659267735289'>👑</emoji> "
         "<b>/addsudo</b> / <b>/rmsudo</b> — <code>ᴍᴀɴᴀɢᴇ sᴜᴅᴏ ᴜsᴇʀs</code>\n"
+        "<emoji id='6294023338176028117'>🎁</emoji> "
+        "<b>/ccgift</b> <code>&lt;card_id&gt;</code> — <code>ʀᴇᴘʟʏ ᴛᴏ ɢɪᴠᴇ ᴀ ᴄᴀʀᴅ</code>\n"
         "<emoji id='6294063539069917326'>📢</emoji> "
         "<b>/broadcast</b> — <code>ʙʀᴏᴀᴅᴄᴀsᴛ ᴛᴏ ᴀʟʟ ᴜsᴇʀs</code>\n"
         "<emoji id='5998834801472182366'>❌</emoji> "

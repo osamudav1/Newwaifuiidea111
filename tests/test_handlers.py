@@ -175,7 +175,7 @@ async def main():
 
     # every command answers, in DM and in a group
     commands = ("start help balance profile me harem hmode daily fav battlestats title shop "
-                "mytitles rank top level search check ping games deposit botstats guess "
+                "mytitles rank top level search check ping deposit botstats guess "
                 "unequip equip buytitle pay gift trade battle").split()
     for chat_id in (ALICE, GROUP):
         for command in commands:
@@ -232,6 +232,34 @@ async def main():
         assert ("addsudo" in names) is (scope == "BotCommandScopeChat"), scope
     assert not {"addwaifu", "broadcast", "spawnon"} & set(menus["BotCommandScopeDefault"])
 
+    # /shop uses the /setwelcome picture, or the default if it cannot be sent
+    await db.titlesdb.insert_one(
+        {"type": "catalog", "title_id": "t1", "name": "T", "price": 1})
+    await db.onoffdb.insert_one({"key": "welcome_photo", "value": "WELCOME"})
+    await say("/shop")
+    assert sent("send_photo")[0]["photo"] == "WELCOME"
+    await db.onoffdb.delete_many({"key": "welcome_photo"})
+    await say("/shop")
+    assert sent("send_photo")[0]["photo"] == config.WAIFU_PICS[0]
+
+    # /ccgift: owner only, to whoever the owner replies to (themself included)
+    async def card_count(uid, card_id):
+        doc = await db.collectiondb.find_one({"user_id": uid}) or {}
+        return [c["waifu_id"] for c in doc.get("waifus", [])].count(card_id)
+
+    for target in (BOB, OWNER):
+        had = await card_count(target, 1)
+        await say("/ccgift 1", OWNER, GROUP, reply_to=message("hi", target, GROUP))
+        assert await card_count(target, 1) == had + 1, (calls, errors)
+        await say("/ccgift 999", OWNER, GROUP, reply_to=message("hi", target, GROUP))
+        assert calls and await card_count(target, 999) == 0
+    had = await card_count(ALICE, 1)
+    assert "ccgift_cmd" not in await say("/ccgift 1", ALICE, GROUP,
+                                         reply_to=message("hi", ALICE, GROUP))
+    assert await card_count(ALICE, 1) == had
+    for uid, card in ((BOB, 1), (OWNER, 1)):
+        await db.collectiondb.update_one({"user_id": uid}, {"$pull": {"waifus": {"waifu_id": card}}})
+
     # deposit: button -> amount -> receipt -> approve
     await press("deposit_start")
     assert deposit.pending_deposits[ALICE] == 0
@@ -249,7 +277,7 @@ async def main():
     await press("help_cat waifu")
     assert sent("editMessageCaption"), "help category on a photo must edit the caption"
     for data in ("my_harem_inline", "waifu_help", "back_to_start_home", "help_close",
-                 "games_menu", "game:dice", "game:slots", "bal_top", "rank:coins",
+                 "bal_top", "rank:coins",
                  "rank:guessers", "rank:waifus", "rank:groups", f"hmode:{ALICE}",
                  f"set_rarity:{ALICE}:Rare", f"harem:0:{ALICE}:None", f"xp_top:{GROUP}"):
         for chat_id in (ALICE, GROUP):

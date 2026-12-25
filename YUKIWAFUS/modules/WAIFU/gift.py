@@ -13,6 +13,7 @@ from pyrogram.types import (
 import config
 from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import collectiondb, giftdb
+from YUKIWAFUS.modules.WAIFU.check import _find_waifu
 from YUKIWAFUS.utils.cards import remove_one_waifu
 from YUKIWAFUS.utils.helpers import sc
 
@@ -297,4 +298,37 @@ async def gift_cancel_cb(client: Client, cq: CallbackQuery):
         parse_mode=enums.ParseMode.HTML,
     )
     await cq.answer(sc("Gift cancelled."), show_alert=False)
-          
+
+
+# ── /ccgift <card_id> — the owner gives a card from the database ──────────────
+@app.on_message(filters.command("ccgift") & filters.user(config.OWNER_ID))
+async def ccgift_cmd(client: Client, message: Message):
+    replied = message.reply_to_message
+    target = replied.from_user if replied else None
+
+    if not target or target.is_bot or len(message.command) < 2:
+        return await message.reply_text(
+            "⚠️ Card ပေးမယ့်သူရဲ့ message ကို reply ထောက်ပြီး "
+            "<code>/ccgift &lt;card_id&gt;</code> ရိုက်ပါ။",
+            parse_mode=enums.ParseMode.HTML,
+        )
+
+    card_id = message.command[1].strip()
+    waifu = await _find_waifu(card_id)
+    if not waifu:
+        return await message.reply_text(
+            f"❌ Card ID <code>{escape(card_id)}</code> မရှိပါ။",
+            parse_mode=enums.ParseMode.HTML,
+        )
+
+    card = {key: value for key, value in waifu.items() if key != "_id"}
+    await add_waifu_to_collection(target.id, target.username or "", target.first_name, card)
+
+    rarity = card.get("rarity", "Common")
+    await message.reply_text(
+        f"✅ {mention(target)} ဆီ card ထည့်ပေးပြီးပါပြီ။\n\n"
+        f"📛 <b>{escape(str(card.get('name', 'Unknown')))}</b>\n"
+        f"{RARITY_EMOJI.get(rarity, '◈')} {escape(str(rarity))}\n"
+        f"🆔 <code>{escape(card_id)}</code>",
+        parse_mode=enums.ParseMode.HTML,
+    )
