@@ -1,3 +1,4 @@
+import re
 from html import escape
 
 from cachetools import TTLCache
@@ -11,15 +12,13 @@ from pyrogram.types import (
 )
 
 from YUKIWAFUS import app
-from YUKIWAFUS.database.Mangodb import collectiondb
+from YUKIWAFUS.database.Mangodb import usercardsdb
 from YUKIWAFUS.utils.api import find_waifu, get_waifu_list
 
 RESULTS_PER_PAGE  = 30
 CACHE_TTL_GLOBAL  = 120
-CACHE_TTL_USER    = 30
 
 _global_cache: TTLCache = TTLCache(maxsize=500,  ttl=CACHE_TTL_GLOBAL)
-_user_cache:   TTLCache = TTLCache(maxsize=5000, ttl=CACHE_TTL_USER)
 
 RARITY_EMOJI = {
     "Common":    "⚪",
@@ -31,14 +30,18 @@ RARITY_EMOJI = {
 }
 
 
-async def _get_user_waifus(user_id: int) -> list:
-    key = f"u:{user_id}"
-    if key in _user_cache:
-        return _user_cache[key]
-    doc = await collectiondb.find_one({"user_id": user_id})
-    waifus = doc.get("waifus", []) if doc else []
-    _user_cache[key] = waifus
-    return waifus
+async def _get_user_page(user_id: int, search: str, offset: int) -> list:
+    query: dict = {"user_id": user_id}
+    if search:
+        match = {"$regex": re.escape(search), "$options": "i"}
+        query["$or"] = [{f: match} for f in ("name", "rarity", "event", "event_tag", "anime_name", "anime")]
+    return await (
+        usercardsdb.find(query, {"_id": 0})
+        .sort([("rarity", 1), ("name", 1)])
+        .skip(offset)
+        .limit(RESULTS_PER_PAGE)
+        .to_list(RESULTS_PER_PAGE)
+    )
 
 
 async def _search_global(name: str) -> list:
@@ -98,17 +101,6 @@ def _build_global_caption(waifu: dict) -> str:
     )
 
 
-def _dedupe_count(waifus: list) -> tuple[list, dict]:
-    seen   = {}
-    counts = {}
-    for w in waifus:
-        wid = w.get("waifu_id") or w.get("name", "")
-        counts[wid] = counts.get(wid, 0) + 1
-        if wid not in seen:
-            seen[wid] = w
-    return list(seen.values()), counts
-
-
 def _photo_result(image: str, **kwargs):
     """Cards are stored as a web URL or as a Telegram file_id."""
     if image.startswith(("http://", "https://")):
@@ -145,19 +137,7 @@ async def inline_handler(client: Client, query: InlineQuery):
                 return await query.answer(_empty_result(), cache_time=5)
 
             user_id    = int(uid_part)
-            all_waifus = await _get_user_waifus(user_id)
-
-            if search_str:
-                all_waifus = [
-                    w for w in all_waifus
-                    if search_str in w.get("name", "").lower()
-                    or search_str in w.get("rarity", "").lower()
-                    or search_str in w.get("event", w.get("event_tag", "")).lower()
-                    or search_str in w.get("anime_name", w.get("anime", "")).lower()
-                ]
-
-            unique, counts = _dedupe_count(all_waifus)
-            page           = unique[offset: offset + RESULTS_PER_PAGE]
+            page       = await _get_user_page(user_id, search_str, offset)
             next_offset    = str(offset + len(page)) if len(page) == RESULTS_PER_PAGE else ""
 
             try:
@@ -169,8 +149,7 @@ async def inline_handler(client: Client, query: InlineQuery):
             for w in page:
                 if not w.get("img_url"):
                     continue
-                wid     = w.get("waifu_id") or w.get("name", "")
-                count   = counts.get(wid, 1)
+                count   = w.get("count", 1)
                 caption = _build_collection_caption(w, owner_name, count)
                 results.append(
                     _photo_result(

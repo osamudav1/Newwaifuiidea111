@@ -12,7 +12,7 @@ import config
 from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import collectiondb, balancedb
 from YUKIWAFUS.utils.api import get_random_waifu
-from YUKIWAFUS.utils.cards import card_snapshot
+from YUKIWAFUS.utils.cards import add_card
 from YUKIWAFUS.utils.helpers import sc
 from YUKIWAFUS.utils.safe_photo import safe_reply_photo
 
@@ -57,10 +57,10 @@ async def set_last_claim(user_id: int, username: str, first_name: str, waifu: di
                 "first_name": first_name,
                 "last_claim": datetime.utcnow(),
             },
-            "$push": {"waifus": card_snapshot(waifu)},
         },
         upsert=True,
     )
+    await add_card(user_id, username, first_name, waifu)
 
 
 async def add_coins(user_id: int, amount: int) -> int:

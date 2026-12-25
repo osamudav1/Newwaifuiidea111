@@ -11,13 +11,12 @@ from pyrogram.types import (
 from YUKIWAFUS import app
 from YUKIWAFUS.Logging import LOGGER
 from YUKIWAFUS.database.Mangodb import (
-    collectiondb,
     balancedb,
     game_statsdb,
     chat_guessdb,
     chatsdb,
 )
-from YUKIWAFUS.utils.cards import card_snapshot
+from YUKIWAFUS.utils.cards import add_card
 from YUKIWAFUS.utils.helpers import sc
 
 from YUKIWAFUS.modules.WAIFU.spawn import active_spawns, _blocked_users
@@ -90,16 +89,6 @@ def _is_correct(guess: str, correct: str) -> bool:
 
 
 # ── DB helpers ────────────────────────────────────────────────────────────────
-async def _add_to_collection(user_id: int, username: str, first_name: str, waifu: dict):
-    await collectiondb.update_one(
-        {"user_id": user_id},
-        {
-            "$set":  {"username": username, "first_name": first_name},
-            "$push": {"waifus": card_snapshot(waifu)},
-        },
-        upsert=True,
-    )
-
 async def _add_coins(user_id: int, amount: int) -> int:
     result = await balancedb.find_one_and_update(
         {"user_id": user_id},
@@ -224,11 +213,11 @@ async def guess_handler(client: Client, message: Message):
         time_taken  = int(time.time() - waifu.get("timestamp", time.time()))
         new_balance = await _add_coins(user_id, COINS_REWARD)
 
-        await _add_to_collection(
+        await add_card(
             user_id,
             user.username or "",
             user.first_name,
-            {**waifu, "timestamp": time.time()},
+            waifu,
         )
         await _inc_guesses(
             user_id,

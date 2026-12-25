@@ -1,23 +1,24 @@
+import re
 from html import escape
 
 from pyrogram import Client, enums, filters
 from pyrogram.types import Message
 
 from YUKIWAFUS import app
-from YUKIWAFUS.database.Mangodb import collectiondb
+from YUKIWAFUS.database.Mangodb import collectiondb, usercardsdb
+from YUKIWAFUS.utils.cards import get_card
 from YUKIWAFUS.utils.helpers import sc
 
 
 async def _find_owned_waifu(user_id: int, value: str):
-    user = await collectiondb.find_one({"user_id": user_id})
-    waifus = (user or {}).get("waifus", [])
-    needle = value.strip().lower()
-    for waifu in waifus:
-        waifu_id = str(waifu.get("waifu_id", ""))
-        name = str(waifu.get("name", ""))
-        if needle in {waifu_id.lower(), name.lower()}:
-            return waifu
-    return None
+    needle = value.strip()
+    card = await get_card(user_id, needle)
+    if card:
+        return card
+    return await usercardsdb.find_one(
+        {"user_id": user_id, "name": {"$regex": f"^{re.escape(needle)}$", "$options": "i"}},
+        {"_id": 0},
+    )
 
 
 @app.on_message(filters.command(["fav", "favorite", "favourite"]))
@@ -44,7 +45,7 @@ async def favourite_handler(client: Client, message: Message):
             f"❌ {sc('That waifu is not in your harem.')}",
         )
 
-    waifu_id = str(waifu.get("waifu_id", waifu.get("name", "")))
+    waifu_id = waifu["card"]
     if waifu_id in favourites:
         favourites.remove(waifu_id)
         action = sc("removed from favourites")

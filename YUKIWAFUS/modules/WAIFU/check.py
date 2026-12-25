@@ -6,7 +6,7 @@ from pyrogram.types import Message
 
 from YUKIWAFUS import app
 from YUKIWAFUS.Logging import LOGGER
-from YUKIWAFUS.database.Mangodb import collectiondb, waifudb
+from YUKIWAFUS.database.Mangodb import collectiondb, usercardsdb, waifudb
 from YUKIWAFUS.utils.api import get_waifu_list
 
 RARITY_EMOJI = {
@@ -55,13 +55,9 @@ async def _find_waifu(raw_id: str) -> dict | None:
     # A guessed card is stored in user collections. This fallback makes
     # `/check` work even when the public API list is paginated or unavailable.
     try:
-        owned = {"$or": [{"waifus.waifu_id": {"$in": values}}, {"waifus.id": {"$in": values}}]}
-        async for user in collectiondb.find(owned):
-            for card in user.get("waifus", []):
-                if str(card.get("waifu_id", "")) in {str(value) for value in values}:
-                    return card
-                if str(card.get("id", "")) in {str(value) for value in values}:
-                    return card
+        card = await usercardsdb.find_one({"card": raw_id}, {"_id": 0})
+        if card:
+            return card
     except Exception as exc:
         LOGGER.warning("Collection /check lookup failed: %s", exc)
 
@@ -77,41 +73,29 @@ async def _find_waifu(raw_id: str) -> dict | None:
     return None
 
 
-def _card_matches(card: dict, raw_id: str, waifu: dict) -> bool:
-    ids = {str(card.get("waifu_id", "")), str(card.get("id", ""))}
-    if raw_id in ids:
-        return True
-    # Older collection snapshots may not have an ID but retain the card name.
-    return not card.get("waifu_id") and not card.get("id") and card.get("name") == waifu.get("name")
-
-
 async def _catcher_stats(raw_id: str, waifu: dict) -> tuple[int, list[tuple[str, int]]]:
-    counts: dict[str, dict] = {}
     try:
-        values = _id_values(raw_id)
-        owners = [{"waifus.waifu_id": {"$in": values}}, {"waifus.id": {"$in": values}}]
+        owners = [{"card": raw_id}]
         if waifu.get("name"):
-            owners.append({"waifus.name": waifu["name"]})
-        async for user in collectiondb.find({"$or": owners}):
-            for card in user.get("waifus", []):
-                if not _card_matches(card, raw_id, waifu):
-                    continue
-                user_id = str(user.get("user_id", "0"))
-                entry = counts.setdefault(
-                    user_id,
-                    {
-                        "name": user.get("first_name") or user.get("username") or f"Unknown User ({user_id})",
-                        "count": 0,
-                    },
-                )
-                entry["count"] += 1
+            # Older cards without an ID are grouped under their name.
+            owners.append({"card": waifu["name"]})
+        query = {"$or": owners}
+        totals = await usercardsdb.aggregate(
+            [{"$match": query}, {"$group": {"_id": None, "total": {"$sum": "$count"}}}]
+        ).to_list(1)
+        rows = await usercardsdb.find(query).sort("count", -1).limit(10).to_list(10)
+        top_ten = []
+        for row in rows:
+            user_id = row["user_id"]
+            user = await collectiondb.find_one({"user_id": user_id}, {"first_name": 1, "username": 1}) or {}
+            name = user.get("first_name") or user.get("username") or f"Unknown User ({user_id})"
+            top_ten.append((str(name), int(row["count"])))
     except Exception as exc:
         LOGGER.exception("/check collection aggregation failed: %s", exc)
         raise
 
-    ranking = sorted(counts.values(), key=lambda item: (-item["count"], item["name"].lower()))
-    top_ten = [(str(item["name"]), int(item["count"])) for item in ranking[:10]]
-    return sum(item["count"] for item in ranking), top_ten
+    top_ten.sort(key=lambda item: (-item[1], item[0].lower()))
+    return (int(totals[0]["total"]) if totals else 0), top_ten
 
 
 def _check_caption(waifu: dict, raw_id: str, total: int, top_ten: list[tuple[str, int]]) -> str:

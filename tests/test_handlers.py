@@ -163,6 +163,8 @@ async def main():
     await asyncio.sleep(0.1)  # handlers are registered asynchronously
 
     from YUKIWAFUS.database import Mangodb as db
+    from YUKIWAFUS.database.migrate_cards import migrate_cards
+    from YUKIWAFUS.utils.cards import add_card, clear_cards, get_card, get_cards, remove_one_waifu
     from YUKIWAFUS.modules.WAIFU import deposit, inline_query, spawn
 
     await db.waifudb.insert_one({"waifu_id": 1, "name": "Rem", "rarity": "Rare",
@@ -171,7 +173,7 @@ async def main():
 
     # /hclaim works from /addwaifu cards when no API is configured
     await say("/hclaim")
-    assert (await db.collectiondb.find_one({"user_id": ALICE}))["waifus"][0]["name"] == "Rem"
+    assert (await db.usercardsdb.find_one({"user_id": ALICE}))["name"] == "Rem"
 
     # every command answers, in DM and in a group
     commands = ("start help balance profile me harem hmode daily fav battlestats title shop "
@@ -244,8 +246,8 @@ async def main():
 
     # /ccgift: owner only, to whoever the owner replies to (themself included)
     async def card_count(uid, card_id):
-        doc = await db.collectiondb.find_one({"user_id": uid}) or {}
-        return [c["waifu_id"] for c in doc.get("waifus", [])].count(card_id)
+        row = await get_card(uid, card_id)
+        return row["count"] if row else 0
 
     for target in (BOB, OWNER):
         had = await card_count(target, 1)
@@ -258,7 +260,7 @@ async def main():
                                          reply_to=message("hi", ALICE, GROUP))
     assert await card_count(ALICE, 1) == had
     for uid, card in ((BOB, 1), (OWNER, 1)):
-        await db.collectiondb.update_one({"user_id": uid}, {"$pull": {"waifus": {"waifu_id": card}}})
+        await remove_one_waifu(uid, card)
 
     # /cinfo and its Delete Harem button: owner only, with a confirmation
     bob_msg = message("hi", BOB, GROUP)
@@ -269,8 +271,7 @@ async def main():
     ask = info["reply_markup"].inline_keyboard[0][0].callback_data
 
     async def waifus(uid):
-        doc = await db.collectiondb.find_one({"user_id": uid}) or {}
-        return len(doc.get("waifus", []))
+        return sum(row["count"] for row in await get_cards(uid))
 
     async def ask_and_get(data_or_command, is_command=False):
         if is_command:
@@ -279,8 +280,7 @@ async def main():
             await press(data_or_command, OWNER, GROUP)
         return [b.callback_data for b in sent("send_message")[0]["reply_markup"].inline_keyboard[0]]
 
-    await db.collectiondb.update_one(
-        {"user_id": BOB}, {"$push": {"waifus": {"waifu_id": 1, "name": "Rem"}}})
+    await add_card(BOB, "", "U222", {"waifu_id": 1, "name": "Rem"})
     had, others = await waifus(BOB), await waifus(ALICE)
     assert had
     yes, no = await ask_and_get(ask)
@@ -296,10 +296,10 @@ async def main():
     from YUKIWAFUS.modules.ADMIN.addwaifu import _next_waifu_id
 
     coins = (await db.balancedb.find_one({"user_id": ALICE}))["coins"]
-    await db.collectiondb.update_one(
-        {"user_id": OWNER}, {"$push": {"waifus": {"waifu_id": 1}}}, upsert=True)
+    await add_card(OWNER, "", "U1", {"waifu_id": 1})
     saved = (await db.waifudb.find({}, {"_id": 0}).to_list(None),
-             await db.collectiondb.find({}, {"_id": 0}).to_list(None))
+             await db.collectiondb.find({}, {"_id": 0}).to_list(None),
+             await db.usercardsdb.find({}, {"_id": 0}).to_list(None))
     yes, _ = await ask_and_get("/api all delete", True)
     assert await db.waifudb.count_documents({}) == len(saved[0]) > 0, saved[0]
     await press(yes, OWNER, OWNER)
@@ -310,6 +310,8 @@ async def main():
     await db.waifudb.insert_many(saved[0])  # restore for the checks below
     await db.collectiondb.delete_many({})
     await db.collectiondb.insert_many(saved[1])
+    await db.usercardsdb.delete_many({})
+    await db.usercardsdb.insert_many(saved[2])
 
     # deposit: button -> amount -> receipt -> approve
     await press("deposit_start")
@@ -338,8 +340,7 @@ async def main():
 
     # gift and trade move cards without duplicating them
     async def cards(uid):
-        doc = await db.collectiondb.find_one({"user_id": uid}) or {}
-        return [c["waifu_id"] for c in doc.get("waifus", [])]
+        return sorted(r["waifu_id"] for r in await get_cards(uid) for _ in range(r["count"]))
 
     bob_msg = message("hi", BOB, GROUP)
     await say("/gift 1", chat_id=GROUP, reply_to=bob_msg)
@@ -347,8 +348,7 @@ async def main():
     assert await cards(ALICE) == [] and await cards(BOB) == [1], (
         "gift", await cards(ALICE), await cards(BOB), calls, errors)
 
-    await db.collectiondb.update_one(
-        {"user_id": ALICE}, {"$push": {"waifus": {"waifu_id": 2, "name": "Ram"}}})
+    await add_card(ALICE, "", "U111", {"waifu_id": 2, "name": "Ram"})
     await say("/trade 2 1", chat_id=GROUP, reply_to=bob_msg)
     trade = sent("send_photo")[0]["reply_markup"].inline_keyboard[0][0].callback_data
     await press(trade, ALICE, GROUP)
@@ -396,15 +396,53 @@ async def main():
     notices = {kw["chat_id"]: kw["text"] for kw in sent("send_message")}
     assert "AUTO BAN" in notices[GROUP] and "Reason" in notices[GROUP], notices
     assert str(GROUP) in notices[OWNER] and "https://t.me/c/1234567890/" in notices[OWNER], notices
-    stored = (await db.collectiondb.find_one({"user_id": carol}))["waifus"][0]
+    stored = await db.usercardsdb.find_one({"user_id": carol})
     assert not {"added_by", "message_id", "spawned_at"} & set(stored), stored
+    # repeats of one card stay one row
+    assert stored["count"] == 10, stored
+    assert await db.usercardsdb.count_documents({"user_id": carol}) == 1
     assert "guess_handler" not in await say("/guess x", carol, GROUP), "banned user not blocked"
     for _ in range(6):
         await catch(OWNER, 1)
     assert not await db.gbansdb.find_one({"user_id": OWNER})
 
     await db.ensure_indexes()
-    assert "waifus.waifu_id_1" in await db.collectiondb.index_information()
+    assert "user_id_1_card_1" in await db.usercardsdb.index_information()
+
+    # moving the old per-user arrays: exact counts, old data kept, safe to repeat
+    old = [{"waifu_id": 7, "name": "A", "rarity": "Rare", "timestamp": 5.0}] * 3 + [
+        {"waifu_id": 8, "name": "B"}, {"name": "NoId"}]
+    await db.collectiondb.insert_one({"user_id": 900, "first_name": "Old", "waifus": old})
+    report = await migrate_cards()
+    assert report == {"users": 1, "cards": 5, "failed": []}, report
+    for _ in range(2):
+        assert (await migrate_cards())["cards"] == 0
+    counts = {r["card"]: r["count"] for r in await get_cards(900)}
+    assert counts == {"7": 3, "8": 1, "NoId": 1}, counts
+    doc = await db.collectiondb.find_one({"user_id": 900})
+    assert doc["waifus"] == old and doc["card_total"] == 5, doc
+    # a card added by the previous instance during the switch is picked up once
+    await db.collectiondb.update_one({"user_id": 900}, {"$push": {"waifus": {"waifu_id": 7}}})
+    assert (await migrate_cards())["cards"] == 1
+    assert (await get_card(900, 7))["count"] == 4 and (await get_card(900, 7))["name"] == "A"
+
+    # many distinct cards: a harem page still reads 15 rows (mongomock is slow past this)
+    await db.usercardsdb.insert_many([
+        {"user_id": 901, "card": str(i), "waifu_id": i, "name": f"N{i:05}",
+         "rarity": "Rare", "img_url": "FILEID", "count": 2} for i in range(1000)])
+    from YUKIWAFUS.modules.WAIFU.harem import build_harem_text
+    text, pages, page = await build_harem_text(901, "Big", 3, None)
+    assert pages == 67 and page == 3 and text.count("×2") == 15 and "N00045" in text, text
+    await say("/harem", 901, GROUP)
+    assert sent("send_photo"), (calls, errors)
+    await press("harem:66:901:None", 901, GROUP)
+    await say("/profile", 900, GROUP)
+    await say("/check 7", 900, GROUP)
+    await say("/fav a", 900, GROUP)
+    assert (await db.collectiondb.find_one({"user_id": 900}))["favourites"] == ["7"]
+    await press("rank:waifus", 900, GROUP)
+    await clear_cards(900)
+    assert await get_cards(900) == [] and (await migrate_cards())["cards"] == 0
 
     # inline search, including a card stored as a Telegram file_id
     await db.waifudb.insert_one({"waifu_id": 4, "name": "File", "img_url": "AgACAgFILE"})

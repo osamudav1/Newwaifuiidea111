@@ -11,7 +11,7 @@ from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.database.Mangodb import (
     balancedb, collectiondb, game_statsdb, onoffdb, titlesdb,
 )
-from YUKIWAFUS.utils.cards import same_id
+from YUKIWAFUS.utils.cards import get_cards, same_id
 from YUKIWAFUS.utils.helpers import sc
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -94,9 +94,9 @@ async def get_coins(user_id: int) -> int:
     return doc.get("coins", 0) if doc else 0
 
 
-async def get_waifus(user_id: int) -> list:
-    doc = await collectiondb.find_one({"user_id": user_id})
-    return doc.get("waifus", []) if doc else []
+def _total(waifus: list) -> int:
+    """Copies owned, not just distinct cards."""
+    return sum(w.get("count", 1) for w in waifus)
 
 
 async def get_fav_waifu(user_id: int, waifus: list) -> dict | None:
@@ -105,7 +105,7 @@ async def get_fav_waifu(user_id: int, waifus: list) -> dict | None:
         return None
     favs = doc.get("favourites", [])
     if favs:
-        fav = next((w for w in waifus if same_id(w.get("waifu_id", w.get("name")), favs[0])), None)
+        fav = next((w for w in waifus if same_id(w["card"], favs[0])), None)
         if fav:
             return fav
     return waifus[0] if waifus else None
@@ -127,13 +127,7 @@ async def get_total_guesses(user_id: int) -> int:
 
 async def get_rank(user_id: int, waifu_count: int) -> int:
     """Count how many users have more waifus — rank = that count + 1."""
-    pipeline = [
-        {"$project": {"waifu_count": {"$size": {"$ifNull": ["$waifus", []]}}}},
-        {"$match": {"waifu_count": {"$gt": waifu_count}}},
-        {"$count": "above"},
-    ]
-    result = await collectiondb.aggregate(pipeline).to_list(1)
-    return (result[0]["above"] + 1) if result else 1
+    return await collectiondb.count_documents({"card_total": {"$gt": waifu_count}}) + 1
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -286,7 +280,7 @@ async def generate_profile_card(
     f_val   = _font(22, bold=True)
 
     stats = [
-        ("🌸", sc("Waifus"),   str(len(waifus))),
+        ("🌸", sc("Waifus"),   str(_total(waifus))),
         ("🪙", sc("Coins"),    f"{coins:,}"),
         ("🏆", sc("Rank"),     f"#{rank}"),
         ("🎯", sc("Guesses"),  str(total_guesses)),
@@ -312,9 +306,9 @@ async def generate_profile_card(
     rarity_counts = {}
     for w in waifus:
         r = w.get("rarity", "Common")
-        rarity_counts[r] = rarity_counts.get(r, 0) + 1
+        rarity_counts[r] = rarity_counts.get(r, 0) + w.get("count", 1)
 
-    _draw_rarity_bar(draw, rarity_counts, len(waifus))
+    _draw_rarity_bar(draw, rarity_counts, _total(waifus))
 
     # ── Watermark ────────────────────────────────────────────────────────────
     wm = "✦ OSAMU"
@@ -353,10 +347,10 @@ async def profile_cmd(client: Client, message: Message):
 
     try:
         # ── Fetch all data concurrently ───────────────────────────────────────
-        waifus        = await get_waifus(target.id)
+        waifus        = await get_cards(target.id)
         coins         = await get_coins(target.id)
         total_guesses = await get_total_guesses(target.id)
-        rank          = await get_rank(target.id, len(waifus))
+        rank          = await get_rank(target.id, _total(waifus))
         fav_waifu     = await get_fav_waifu(target.id, waifus)
 
         title = await get_equipped_title_name(target.id)
@@ -391,7 +385,7 @@ async def profile_cmd(client: Client, message: Message):
                 f"<emoji id='6291837599254322363'>🌸</emoji> "
                 f"<b>{sc('Profile')} — {mention}</b>"
                 f"</blockquote>\n\n"
-                f"<b>🌸 {sc('Waifus')} :</b>  <code>{len(waifus)}</code>\n"
+                f"<b>🌸 {sc('Waifus')} :</b>  <code>{_total(waifus)}</code>\n"
                 f"<b>🪙 {sc('Coins')} :</b>   <code>{coins:,}</code>\n"
                 f"<b>🏆 {sc('Rank')} :</b>    <code>#{rank}</code>\n"
                 f"<b>🎯 {sc('Guesses')} :</b> <code>{total_guesses}</code>"

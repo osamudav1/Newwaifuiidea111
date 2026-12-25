@@ -12,7 +12,7 @@ from pyrogram.types import (
 
 from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import collectiondb, balancedb, game_statsdb
-from YUKIWAFUS.utils.cards import same_id
+from YUKIWAFUS.utils.cards import get_cards, same_id
 from YUKIWAFUS.utils.helpers import sc
 
 # ── Rarity Power ──────────────────────────────────────────────────────────────
@@ -52,15 +52,14 @@ def _waifu_name(waifu: dict) -> str:
 
 async def get_best_waifu(user_id: int) -> dict | None:
     """Get user's highest rarity waifu for battle."""
-    user = await collectiondb.find_one({"user_id": user_id})
-    if not user or not user.get("waifus"):
+    waifus = await get_cards(user_id)
+    if not waifus:
         return None
-
-    waifus = user["waifus"]
+    user = await collectiondb.find_one({"user_id": user_id}, {"favourites": 1}) or {}
     # Favour fav waifu if set
     favs = user.get("favourites", [])
     if favs:
-        fav = next((w for w in waifus if same_id(w.get("waifu_id", w.get("name")), favs[0])), None)
+        fav = next((w for w in waifus if same_id(w["card"], favs[0])), None)
         if fav:
             return fav
 

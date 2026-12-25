@@ -12,9 +12,9 @@ from pyrogram.types import (
 
 import config
 from YUKIWAFUS import app
-from YUKIWAFUS.database.Mangodb import collectiondb, giftdb
+from YUKIWAFUS.database.Mangodb import giftdb
 from YUKIWAFUS.modules.WAIFU.check import _find_waifu
-from YUKIWAFUS.utils.cards import card_snapshot, remove_one_waifu
+from YUKIWAFUS.utils.cards import add_card, get_card, remove_one_waifu
 from YUKIWAFUS.utils.helpers import sc
 
 GIFT_TIMEOUT = 3600   # 1 hour auto-cancel
@@ -35,27 +35,6 @@ gift_lock: set = set()
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def mention(user) -> str:
     return f"<a href='tg://user?id={user.id}'>{escape(user.first_name)}</a>"
-
-
-async def get_waifu_from_collection(user_id: int, waifu_id: str) -> dict | None:
-    user = await collectiondb.find_one({"user_id": user_id})
-    if not user:
-        return None
-    for w in user.get("waifus", []):
-        if str(w.get("_id", "")) == waifu_id or str(w.get("waifu_id", w.get("id", ""))) == waifu_id:
-            return w
-    return None
-
-
-async def add_waifu_to_collection(user_id: int, username: str, first_name: str, waifu: dict):
-    await collectiondb.update_one(
-        {"user_id": user_id},
-        {
-            "$set":  {"username": username or "", "first_name": first_name},
-            "$push": {"waifus": card_snapshot(waifu)},
-        },
-        upsert=True,
-    )
 
 
 # ── /gift <waifu_id> ──────────────────────────────────────────────────────────
@@ -112,7 +91,7 @@ async def gift_cmd(client: Client, message: Message):
         )
 
     # Check waifu exists in sender's collection
-    waifu = await get_waifu_from_collection(sender.id, waifu_id)
+    waifu = await get_card(sender.id, waifu_id)
     if not waifu:
         return await message.reply_text(
             f"<blockquote>"
@@ -241,7 +220,7 @@ async def gift_confirm_cb(client: Client, cq: CallbackQuery):
     if not await remove_one_waifu(sender_id, waifu_id):
         return await cq.answer(sc("That waifu is no longer in your collection!"), show_alert=True)
 
-    await add_waifu_to_collection(
+    await add_card(
         receiver_id,
         receiver.username or "",
         receiver.first_name,
@@ -322,7 +301,7 @@ async def ccgift_cmd(client: Client, message: Message):
         )
 
     card = {key: value for key, value in waifu.items() if key != "_id"}
-    await add_waifu_to_collection(target.id, target.username or "", target.first_name, card)
+    await add_card(target.id, target.username or "", target.first_name, card)
 
     rarity = card.get("rarity", "Common")
     await message.reply_text(
