@@ -399,6 +399,7 @@ async def _safe_count(collection, label: str) -> int:
 async def start_private(client: Client, message: Message):
     user    = message.from_user
     chat_id = message.chat.id
+    LOGGER.info("Private /start handler entered")
 
     await _register_user(user.id, user.username or "", user.first_name)
 

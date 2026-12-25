@@ -8,6 +8,7 @@ from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.Logging import LOGGER
 from YUKIWAFUS.utils.helpers import sc
 
 
@@ -37,6 +38,8 @@ def progress_bar(pct: float, length: int = 8) -> str:
 @app.on_message(filters.command("ping"))
 async def ping_handler(client: Client, message: Message):
     start = datetime.now()
+    LOGGER.info("/ping handler entered; sending acknowledgement")
+    resp = await message.reply_text(f"🏓 {sc('Pinging')}...")
 
     bot = await client.get_me()
 
@@ -46,8 +49,6 @@ async def ping_handler(client: Client, message: Message):
             InlineKeyboardButton(sc("Updates"), url=config.UPDATE_CHANNEL),
         ]
     ]) if config.SUPPORT_CHAT and config.UPDATE_CHANNEL else None
-
-    resp = await message.reply_text(f"🏓 {sc('Pinging')}...")
 
     ping_ms = round((datetime.now() - start).microseconds / 1000, 2)
 
