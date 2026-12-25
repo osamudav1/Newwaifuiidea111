@@ -67,6 +67,15 @@ def load_runtime():
 async def init():
     await app.start()
 
+    try:
+        from YUKIWAFUS.database.Mangodb import sudoersdb
+        saved = await sudoersdb.find_one({"sudo": "sudo"}) or {}
+        config.SUDO_USERS.extend(
+            i for i in saved.get("sudoers", []) if i not in config.SUDO_USERS
+        )
+    except Exception as exc:
+        _log.warning("Saved sudo users not loaded: %s", exc)
+
     failed  = []
     loaded  = []
 

@@ -9,6 +9,7 @@ from pyrogram.types import (
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.database.Mangodb import balancedb, usersdb
 from YUKIWAFUS.utils.helpers import sc
 
@@ -208,7 +209,7 @@ async def pay_cmd(client: Client, message: Message):
 
 @app.on_message(
     filters.command("addcoins")
-    & filters.user(config.SUDO_USERS + [config.OWNER_ID])
+    & sudo_filter
 )
 async def addcoins_cmd(client: Client, message: Message):
     target_user = None
@@ -252,7 +253,7 @@ async def addcoins_cmd(client: Client, message: Message):
 
 @app.on_message(
     filters.command("deduct")
-    & filters.user(config.SUDO_USERS + [config.OWNER_ID])
+    & sudo_filter
 )
 async def deduct_cmd(client: Client, message: Message):
     target_user = None

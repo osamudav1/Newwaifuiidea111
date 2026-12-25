@@ -12,6 +12,7 @@ from pyrogram.types import (
 
 from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import collectiondb, balancedb, game_statsdb
+from YUKIWAFUS.utils.cards import same_id
 from YUKIWAFUS.utils.helpers import sc
 
 # ── Rarity Power ──────────────────────────────────────────────────────────────
@@ -59,7 +60,7 @@ async def get_best_waifu(user_id: int) -> dict | None:
     # Favour fav waifu if set
     favs = user.get("favourites", [])
     if favs:
-        fav = next((w for w in waifus if w.get("waifu_id") == favs[0]), None)
+        fav = next((w for w in waifus if same_id(w.get("waifu_id", w.get("name")), favs[0])), None)
         if fav:
             return fav
 
@@ -155,13 +156,17 @@ async def battle_handler(client: Client, message: Message):
             "❌ I could not send your waifu image. Please check that the card has a valid image URL."
         )
 
-    # Auto-expire
+    asyncio.create_task(_expire_battle(chat_id, pending_battles.get(chat_id), msg, opponent.first_name))
+
+
+async def _expire_battle(chat_id: int, battle: dict | None, msg, opponent_name: str):
     await asyncio.sleep(BATTLE_TIMEOUT)
-    if chat_id in pending_battles:
+    # Identity check: a newer challenge in this chat must not be expired.
+    if battle is not None and pending_battles.get(chat_id) is battle:
         pending_battles.pop(chat_id, None)
         try:
             await msg.edit_caption(
-                f"⌛ Battle expired! <b>{escape(opponent.first_name)}</b> didn't respond.",
+                f"⌛ Battle expired! <b>{escape(opponent_name)}</b> didn't respond.",
                 parse_mode=enums.ParseMode.HTML,
             )
         except Exception:
@@ -290,6 +295,8 @@ async def battle_decline(client: Client, cq: CallbackQuery):
     if cq.from_user.id != opponent_id:
         return await cq.answer("This isn't your battle!", show_alert=True)
 
+    if chat_id not in pending_battles:
+        return await cq.answer("Battle expired!", show_alert=True)
     pending_battles.pop(chat_id, None)
     await cq.answer("Battle declined.")
     await cq.message.edit_caption(
@@ -301,10 +308,11 @@ async def battle_decline(client: Client, cq: CallbackQuery):
 @app.on_message(filters.command("battlestats"))
 async def battlestats_handler(client: Client, message: Message):
     user_id = message.from_user.id
-    stats = await game_statsdb.find_one({"user_id": user_id}) or {}
-    battles = int(stats.get("battles", 0))
-    wins = int(stats.get("wins", 0))
-    losses = int(stats.get("losses", 0))
+    # A user has one stats document per chat (XP) plus the global one.
+    docs = await game_statsdb.find({"user_id": user_id}).to_list(None)
+    battles = sum(int(d.get("battles", 0)) for d in docs)
+    wins = sum(int(d.get("wins", 0)) for d in docs)
+    losses = sum(int(d.get("losses", 0)) for d in docs)
     draws = max(0, battles - wins - losses)
     await message.reply_text(
         f"<blockquote>⚔️ <b>Battle Statistics</b></blockquote>\n\n"

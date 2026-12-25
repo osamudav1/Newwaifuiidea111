@@ -5,6 +5,7 @@ from pyrogram import Client, enums
 from pyrogram.types import (
     InlineQuery,
     InlineQueryResultArticle,
+    InlineQueryResultCachedPhoto,
     InlineQueryResultPhoto,
     InputTextMessageContent,
 )
@@ -108,6 +109,13 @@ def _dedupe_count(waifus: list) -> tuple[list, dict]:
     return list(seen.values()), counts
 
 
+def _photo_result(image: str, **kwargs):
+    """Cards are stored as a web URL or as a Telegram file_id."""
+    if image.startswith(("http://", "https://")):
+        return InlineQueryResultPhoto(photo_url=image, thumb_url=image, **kwargs)
+    return InlineQueryResultCachedPhoto(photo_file_id=image, **kwargs)
+
+
 def _empty_result() -> list:
     return [
         InlineQueryResultArticle(
@@ -165,9 +173,8 @@ async def inline_handler(client: Client, query: InlineQuery):
                 count   = counts.get(wid, 1)
                 caption = _build_collection_caption(w, owner_name, count)
                 results.append(
-                    InlineQueryResultPhoto(
-                        photo_url=w["img_url"],
-                        thumb_url=w["img_url"],
+                    _photo_result(
+                        w["img_url"],
                         caption=caption,
                         parse_mode=enums.ParseMode.HTML,
                         title=w.get("name", "?"),
@@ -185,9 +192,8 @@ async def inline_handler(client: Client, query: InlineQuery):
                     continue
                 caption = _build_global_caption(w)
                 results.append(
-                    InlineQueryResultPhoto(
-                        photo_url=w["img_url"],
-                        thumb_url=w["img_url"],
+                    _photo_result(
+                        w["img_url"],
                         caption=caption,
                         parse_mode=enums.ParseMode.HTML,
                         title=w.get("name", "?"),
@@ -205,9 +211,8 @@ async def inline_handler(client: Client, query: InlineQuery):
                     continue
                 caption = _build_global_caption(w)
                 results.append(
-                    InlineQueryResultPhoto(
-                        photo_url=w["img_url"],
-                        thumb_url=w["img_url"],
+                    _photo_result(
+                        w["img_url"],
                         caption=caption,
                         parse_mode=enums.ParseMode.HTML,
                         title=w.get("name", "?"),

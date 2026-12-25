@@ -6,6 +6,7 @@ from pyrogram.types import Message
 import config
 from YUKIWAFUS import app
 from YUKIWAFUS.Logging import LOGGER
+from YUKIWAFUS.utils.access import admin_ids
 
 
 def _get_onoffdb():
@@ -15,11 +16,6 @@ def _get_onoffdb():
 
 WELCOME_KEY = "welcome_photo"
 SESSION_TTL = 300
-ADMIN_IDS = {
-    int(user_id)
-    for user_id in (config.SUDO_USERS + [config.OWNER_ID])
-    if int(user_id) > 0
-}
 _PENDING_SETWELCOME: dict[tuple[int, int], float] = {}
 
 
@@ -31,7 +27,7 @@ def _key(message: Message) -> tuple[int, int] | None:
 
 def _is_admin(message: Message) -> bool:
     user = message.from_user
-    return bool(user and user.id in ADMIN_IDS)
+    return bool(user and user.id in admin_ids())
 
 
 def _pending_is_active(key: tuple[int, int] | None) -> bool:
@@ -132,7 +128,10 @@ async def set_welcome_media_handler(client: Client, message: Message):
     raise StopPropagation
 
 
-@app.on_message(filters.command(["cancel"]) & filters.private)
+_has_welcome_session = filters.create(lambda _, __, m: _pending_is_active(_key(m)))
+
+
+@app.on_message(filters.command(["cancel"]) & filters.private & _has_welcome_session)
 async def cancel_welcome_session(client: Client, message: Message):
     key = _key(message)
     if key in _PENDING_SETWELCOME:

@@ -14,6 +14,7 @@ from pyrogram.types import (
 import config
 from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import collectiondb, tradedb
+from YUKIWAFUS.utils.cards import remove_one_waifu
 from YUKIWAFUS.utils.helpers import sc
 
 TRADE_TIMEOUT = 600   # 10 minutes
@@ -50,16 +51,9 @@ async def get_waifu_from_collection(user_id: int, waifu_id: str) -> dict | None:
     if not user:
         return None
     for w in user.get("waifus", []):
-        if str(w.get("waifu_id", "")) == waifu_id or str(w.get("_id", "")) == waifu_id:
+        if str(w.get("waifu_id", w.get("id", ""))) == waifu_id or str(w.get("_id", "")) == waifu_id:
             return w
     return None
-
-
-async def remove_waifu_from_collection(user_id: int, waifu_id: str):
-    await collectiondb.update_one(
-        {"user_id": user_id},
-        {"$pull": {"waifus": {"waifu_id": waifu_id}}},
-    )
 
 
 async def add_waifu_to_collection(user_id: int, username: str, first_name: str, waifu: dict):
@@ -308,9 +302,25 @@ async def trade_confirm_cb(client: Client, cq: CallbackQuery):
 async def _execute_trade(client, cq, doc, user_a, user_b):
     trade_id = doc["trade_id"]
 
-    # Swap waifus
-    await remove_waifu_from_collection(doc["user_a_id"], doc["waifu_id_a"])
-    await remove_waifu_from_collection(doc["user_b_id"], doc["waifu_id_b"])
+    # Claim the trade first so two quick taps cannot run it twice.
+    claimed = await tradedb.delete_one({"trade_id": trade_id})
+    trade_lock.discard(doc["user_a_id"])
+    trade_lock.discard(doc["user_b_id"])
+    if not claimed.deleted_count:
+        return
+
+    # Swap only if both cards are still there.
+    failed = not await remove_one_waifu(doc["user_a_id"], doc["waifu_id_a"])
+    if not failed and not await remove_one_waifu(doc["user_b_id"], doc["waifu_id_b"]):
+        await add_waifu_to_collection(
+            doc["user_a_id"], user_a.username or "", user_a.first_name, doc["waifu_a"]
+        )
+        failed = True
+    if failed:
+        await cq.edit_message_caption(
+            f"❌ {sc('Trade failed: a card is no longer in the collection.')}"
+        )
+        return
 
     await add_waifu_to_collection(
         doc["user_b_id"],
@@ -324,11 +334,6 @@ async def _execute_trade(client, cq, doc, user_a, user_b):
         user_a.first_name,
         doc["waifu_b"],
     )
-
-    # Clean up
-    await tradedb.delete_one({"trade_id": trade_id})
-    trade_lock.discard(doc["user_a_id"])
-    trade_lock.discard(doc["user_b_id"])
 
     try:
         await cq.edit_message_caption(

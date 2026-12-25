@@ -5,11 +5,12 @@ import re
 import secrets
 from typing import Dict
 
-from pyrogram import Client, enums, filters
+from pyrogram import Client, StopPropagation, enums, filters
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import admin_ids
 from YUKIWAFUS.modules.WAIFU.balance import add_coins, fmt
 
 # A short-lived in-memory state is sufficient here: the receipt itself is sent
@@ -17,7 +18,11 @@ from YUKIWAFUS.modules.WAIFU.balance import add_coins, fmt
 pending_deposits: Dict[int, int] = {}
 processed_deposits: set[str] = set()
 
-OWNER_USERS = list(dict.fromkeys(config.SUDO_USERS + ([config.OWNER_ID] if config.OWNER_ID else [])))
+# Only users in the middle of a deposit reach the handlers below, so they do not
+# swallow every other private command or photo.
+_depositing = filters.create(
+    lambda _, __, m: bool(m.from_user and m.from_user.id in pending_deposits)
+)
 
 
 def _deposit_menu() -> InlineKeyboardMarkup:
@@ -65,25 +70,32 @@ async def deposit_cmd(client: Client, message: Message):
 
 @app.on_callback_query(filters.regex("^deposit_start$"))
 async def deposit_start_callback(client: Client, callback_query):
-    pending_deposits.pop(callback_query.from_user.id, None)
-    await callback_query.answer()
-    await callback_query.message.reply_text(_amount_text(), parse_mode=enums.ParseMode.HTML)
+    user_id = callback_query.from_user.id
+    try:
+        # The rest of the flow happens in DM, even if the button was in a group.
+        await client.send_message(user_id, _amount_text(), parse_mode=enums.ParseMode.HTML)
+    except Exception:
+        return await callback_query.answer(
+            "Bot ကို DM မှာ /start အရင်နှိပ်ပြီး ထပ်ကြိုးစားပါ။", show_alert=True
+        )
+    pending_deposits[user_id] = 0  # waiting for the amount
+    if callback_query.message.chat.id == user_id:
+        await callback_query.answer()
+    else:
+        await callback_query.answer("DM မှာ ဆက်လုပ်ပါ။", show_alert=True)
 
 
-@app.on_message(filters.command("cancel", prefixes=["/", "+"]))
+@app.on_message(filters.command("cancel", prefixes=["/", "+"]) & _depositing)
 async def deposit_cancel(client: Client, message: Message):
     if pending_deposits.pop(message.from_user.id, None) is not None:
         await message.reply_text("❌ ငွေဖြည့်တောင်းခံမှုကို ပယ်ဖျက်လိုက်ပါပြီ။")
 
 
-@app.on_message(filters.private & filters.text & ~filters.command([
-    "deposit", "cancel", "start", "help", "balance", "bal", "pay"
-], prefixes=["/", "+"]))
+@app.on_message(
+    filters.private & filters.text & _depositing & ~filters.regex(r"^[/+]")
+)
 async def deposit_amount(client: Client, message: Message):
     user_id = message.from_user.id
-    if user_id not in pending_deposits:
-        return
-
     raw = message.text.replace("$", "").replace(",", "").strip()
     if not re.fullmatch(r"[1-9]\d*", raw):
         return await message.reply_text(
@@ -100,12 +112,13 @@ async def deposit_amount(client: Client, message: Message):
     await message.reply_text(_proof_text(amount), parse_mode=enums.ParseMode.HTML)
 
 
-@app.on_message(filters.private & filters.photo)
+@app.on_message(filters.private & filters.photo & _depositing, group=-2)
 async def deposit_receipt(client: Client, message: Message):
     user_id = message.from_user.id
-    amount = pending_deposits.pop(user_id, None)
-    if amount is None:
-        return
+    if not pending_deposits.get(user_id):
+        await message.reply_text("⚠️ ပမာဏကို အရင်ရိုက်ပို့ပါ။ ပယ်ဖျက်ရန် /cancel")
+        raise StopPropagation
+    amount = pending_deposits.pop(user_id)
     user = message.from_user
     name = html.escape(user.first_name or "User")
     caption = (
@@ -122,7 +135,7 @@ async def deposit_receipt(client: Client, message: Message):
     ]])
 
     delivered = 0
-    for owner_id in OWNER_USERS:
+    for owner_id in admin_ids():
         try:
             await client.send_photo(
                 owner_id,
@@ -144,11 +157,12 @@ async def deposit_receipt(client: Client, message: Message):
         await message.reply_text(
             "⚠️ Owner/Admin ကို မပို့နိုင်သေးပါ။ ခဏအကြာတွင် +deposit ဖြင့် ထပ်မံကြိုးစားပါ။"
         )
+    raise StopPropagation
 
 
 @app.on_callback_query(filters.regex(r"^deposit_(approve|reject):([a-f0-9]+):(\d+):(\d+)$"))
 async def deposit_decision(client: Client, callback_query):
-    if callback_query.from_user.id not in OWNER_USERS:
+    if callback_query.from_user.id not in admin_ids():
         return await callback_query.answer("Owner/Admin သာ ဆုံးဖြတ်နိုင်ပါသည်။", show_alert=True)
 
     match = re.match(r"^deposit_(approve|reject):([a-f0-9]+):(\d+):(\d+)$", callback_query.data)
@@ -177,6 +191,6 @@ async def deposit_decision(client: Client, callback_query):
         except Exception:
             pass
 
+    await callback_query.answer(re.sub(r"<[^>]+>", "", result), show_alert=True)
     await callback_query.message.edit_reply_markup(None)
-    await callback_query.answer(result, show_alert=True)
-    await callback_query.message.reply_text(result)
+    await callback_query.message.reply_text(result, parse_mode=enums.ParseMode.HTML)

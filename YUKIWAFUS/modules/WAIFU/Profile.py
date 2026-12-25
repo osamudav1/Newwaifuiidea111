@@ -7,9 +7,11 @@ from pyrogram.types import Message
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.database.Mangodb import (
-    balancedb, collectiondb, game_statsdb, onoffdb,
+    balancedb, collectiondb, game_statsdb, onoffdb, titlesdb,
 )
+from YUKIWAFUS.utils.cards import same_id
 from YUKIWAFUS.utils.helpers import sc
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -103,15 +105,24 @@ async def get_fav_waifu(user_id: int, waifus: list) -> dict | None:
         return None
     favs = doc.get("favourites", [])
     if favs:
-        fav = next((w for w in waifus if w.get("waifu_id") == favs[0]), None)
+        fav = next((w for w in waifus if same_id(w.get("waifu_id", w.get("name")), favs[0])), None)
         if fav:
             return fav
     return waifus[0] if waifus else None
 
 
+async def get_equipped_title_name(user_id: int) -> str | None:
+    doc = await collectiondb.find_one({"user_id": user_id}) or {}
+    title_id = doc.get("equipped_title")
+    if not title_id:
+        return None
+    title = await titlesdb.find_one({"type": "catalog", "title_id": title_id})
+    return title.get("name") if title else None
+
+
 async def get_total_guesses(user_id: int) -> int:
-    doc = await game_statsdb.find_one({"user_id": user_id})
-    return doc.get("total_guesses", 0) if doc else 0
+    docs = await game_statsdb.find({"user_id": user_id}).to_list(None)
+    return sum(d.get("total_guesses", 0) for d in docs)
 
 
 async def get_rank(user_id: int, waifu_count: int) -> int:
@@ -130,12 +141,10 @@ async def get_rank(user_id: int, waifu_count: int) -> int:
 # ══════════════════════════════════════════════════════════════════════════════
 async def _get_avatar(client: Client, user_id: int) -> bytes | None:
     try:
-        photos = await client.get_profile_photos(user_id, limit=1)
-        if not photos:
-            return None
-        result = await client.download_media(photos[0], in_memory=True)
-        if isinstance(result, io.BytesIO):
-            return result.getvalue()
+        async for photo in client.get_chat_photos(user_id, limit=1):
+            result = await client.download_media(photo.file_id, in_memory=True)
+            if isinstance(result, io.BytesIO):
+                return result.getvalue()
         return None
     except Exception:
         return None
@@ -350,8 +359,7 @@ async def profile_cmd(client: Client, message: Message):
         rank          = await get_rank(target.id, len(waifus))
         fav_waifu     = await get_fav_waifu(target.id, waifus)
 
-        # Title (if title system exists later)
-        title = None
+        title = await get_equipped_title_name(target.id)
 
         # Avatar (only if userpic is enabled globally)
         avatar_bytes = None
@@ -404,7 +412,7 @@ async def profile_cmd(client: Client, message: Message):
 # ══════════════════════════════════════════════════════════════════════════════
 @app.on_message(
     filters.command("userpic")
-    & filters.user(config.SUDO_USERS + [config.OWNER_ID])
+    & sudo_filter
 )
 async def userpic_cmd(client: Client, message: Message):
     # No args → show current state

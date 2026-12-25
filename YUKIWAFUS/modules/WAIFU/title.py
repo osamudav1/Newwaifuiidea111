@@ -12,6 +12,7 @@ from pyrogram.types import (
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.database.Mangodb import balancedb, collectiondb, titlesdb
 from YUKIWAFUS.utils.helpers import sc
 
@@ -517,7 +518,7 @@ async def mytitles_cb(client: Client, cq: CallbackQuery):
 
 @app.on_message(
     filters.command("addtitle")
-    & filters.user(config.SUDO_USERS + [config.OWNER_ID])
+    & sudo_filter
 )
 async def addtitle_cmd(client: Client, message: Message):
     # Usage: /addtitle Name | Price | Description
@@ -605,7 +606,7 @@ async def addtitle_cmd(client: Client, message: Message):
 
 @app.on_message(
     filters.command("deltitle")
-    & filters.user(config.SUDO_USERS + [config.OWNER_ID])
+    & sudo_filter
 )
 async def deltitle_cmd(client: Client, message: Message):
     if len(message.command) < 2:
@@ -638,7 +639,7 @@ async def deltitle_cmd(client: Client, message: Message):
 
 @app.on_message(
     filters.command("listtitles")
-    & filters.user(config.SUDO_USERS + [config.OWNER_ID])
+    & sudo_filter
 )
 async def listtitles_cmd(client: Client, message: Message):
     all_t = await get_all_titles()
