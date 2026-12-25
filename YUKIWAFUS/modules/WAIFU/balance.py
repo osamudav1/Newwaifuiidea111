@@ -51,6 +51,16 @@ def mention(user) -> str:
     return f"<a href='tg://user?id={user.id}'>{escape(user.first_name)}</a>"
 
 
+async def _profile_photo(client: Client, user_id: int) -> str | None:
+    """file_id of the user's current profile photo, if the bot can see one."""
+    try:
+        async for photo in client.get_chat_photos(user_id, limit=1):
+            return photo.file_id
+    except Exception:
+        pass
+    return None
+
+
 @app.on_message(filters.command(["balance", "bal"]))
 async def balance_cmd(client: Client, message: Message):
     if message.reply_to_message and message.reply_to_message.from_user:
@@ -76,8 +86,7 @@ async def balance_cmd(client: Client, message: Message):
         ),
     ]])
 
-    await message.reply_photo(
-        photo=config.WAIFU_PICS[0],
+    card = dict(
         caption=(
             f"<blockquote>"
             f"<emoji id='6291837599254322363'>🌸</emoji> "
@@ -90,6 +99,13 @@ async def balance_cmd(client: Client, message: Message):
         reply_markup=keyboard,
         has_spoiler=True,
     )
+    avatar = await _profile_photo(client, message.from_user.id)
+    if avatar:
+        try:
+            return await message.reply_photo(photo=avatar, **card)
+        except Exception:
+            pass
+    await message.reply_photo(photo=config.WAIFU_PICS[0], **card)
 
 
 @app.on_message(filters.command("pay"))

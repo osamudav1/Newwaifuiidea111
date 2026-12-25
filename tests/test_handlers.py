@@ -176,6 +176,19 @@ async def main():
     for command in "setwelcome welcome addwaifu edit gban stats chatlog sudolist logger userpic".split():
         assert await say(f"/{command}", OWNER, OWNER) and calls, f"owner /{command}: no reply"
 
+    # /balance shows the caller's profile photo, or the default without one
+    await say("/balance")
+    assert sent("send_photo")[0]["photo"] == config.WAIFU_PICS[0]
+
+    async def one_photo(chat_id, limit=0):
+        yield types.Photo(file_id=f"AVATAR{chat_id}", file_unique_id="a", width=1,
+                          height=1, file_size=1, date=datetime.now())
+
+    bot.get_chat_photos = one_photo
+    await say("/balance", chat_id=GROUP, reply_to=message("hi", BOB, GROUP))
+    assert sent("send_photo")[0]["photo"] == f"AVATAR{ALICE}"
+    del bot.get_chat_photos
+
     # deposit: button -> amount -> receipt -> approve
     await press("deposit_start")
     assert deposit.pending_deposits[ALICE] == 0
