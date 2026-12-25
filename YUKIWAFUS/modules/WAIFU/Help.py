@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pyrogram import Client, enums, filters
 from pyrogram.types import (
     CallbackQuery,
@@ -251,19 +253,27 @@ async def help_private_cmd(client: Client, message: Message):
     await send_help(message.chat.id)
 
 
+_HELP_PHOTO = str(Path(__file__).resolve().parents[2] / "assets" / "help.jpg")
+_help_file_id = None
+
+
 async def send_help(chat_id: int) -> None:
     payload = {
         "chat_id":      chat_id,
         "parse_mode":   "HTML",
         "reply_markup": {"inline_keyboard": _help_main_panel(chat_id, back_to_start=False)},
     }
-    if config.WAIFU_PICS:
-        res = await bot_api("sendPhoto", {
-            **payload, "photo": config.WAIFU_PICS[0],
-            "caption": _HELP_CAPTION, "has_spoiler": True,
-        })
-        if res.get("ok"):
-            return
+    photo = {**payload, "caption": _HELP_CAPTION, "has_spoiler": True}
+    global _help_file_id
+    if _help_file_id:
+        res = await bot_api("sendPhoto", {**photo, "photo": _help_file_id})
+    else:
+        res = await bot_api("sendPhoto", photo, files={"photo": _HELP_PHOTO})
+    if res.get("ok"):
+        sizes = res["result"].get("photo") or []
+        if sizes:
+            _help_file_id = sizes[-1]["file_id"]  # upload only once
+        return
     await bot_api("sendMessage", {**payload, "text": _HELP_CAPTION})
 
 

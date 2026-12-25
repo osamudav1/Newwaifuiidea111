@@ -128,8 +128,8 @@ def sent(method):
     return [kw for name, kw in calls if name == method]
 
 
-async def fake_telegram_post(method, payload):
-    calls.append((method, payload))
+async def fake_telegram_post(method, payload, files=None):
+    calls.append((method, {**payload, "files": files}))
     body = payload.get("caption") or payload.get("text") or ""
     buttons = [b for row in payload.get("reply_markup", {}).get("inline_keyboard", []) for b in row]
     if "<emoji" in body or "<spoiler" in body or any(
@@ -208,6 +208,14 @@ async def main():
             assert ("help_cat admin" in datas) is visible, (uid, datas)
     await press("help_cat admin")
     assert not sent("editMessageCaption")
+
+    # /help uploads the bundled picture
+    from YUKIWAFUS.utils import botapi
+
+    await say("/help")
+    upload = sent("sendPhoto")[0]["files"]["photo"]
+    assert upload.endswith("help.jpg") and os.path.getsize(upload) > 0
+    botapi._form({"chat_id": 1, "reply_markup": {"inline_keyboard": []}}, {"photo": upload})
 
     # the Menu button lists admin commands only for the owner
     from YUKIWAFUS.utils.menu import set_command_menus
