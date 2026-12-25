@@ -1,0 +1,245 @@
+"""Drive every command and button through the loaded handlers, offline.
+
+Telegram and MongoDB are faked. Calls are checked against Pyrogram's real method
+signatures and updates are dispatched like Pyrogram does (one handler per group).
+
+    pip install -r requirements.txt mongomock-motor
+    python tests/test_handlers.py
+"""
+
+import asyncio
+import importlib
+import inspect
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+
+OWNER, ALICE, BOB, GROUP = 1, 111, 222, -1001234567890
+os.environ.update(
+    API_ID="1", API_HASH="x", BOT_TOKEN="1:x", MONGO_DB_URI="mongodb://fake",
+    OWNER_ID=str(OWNER), SUDO_USERS="", SUPPORT_CHAT="", UPDATE_CHANNEL="",
+    LOG_CHANNEL="", AUTHORIZED_GROUPS="", AUTHORIZED_GROUP_ID="", WAIFU_API_URL="unset",
+)
+
+import motor.motor_asyncio
+from mongomock_motor import AsyncMongoMockClient
+
+motor.motor_asyncio.AsyncIOMotorClient = lambda *a, **k: AsyncMongoMockClient()
+
+from pyrogram import Client, StopPropagation, enums, types
+from pyrogram.handlers import CallbackQueryHandler, InlineQueryHandler, MessageHandler
+
+calls: list = []      # (method, kwargs) sent to "Telegram"
+errors: list = []
+
+
+def user(uid):
+    return types.User(id=uid, first_name=f"U{uid}", is_bot=False, client=bot)
+
+
+class FakeBot:
+    """Accepts only methods and arguments that pyrogram.Client really has."""
+
+    me = types.User(id=999, first_name="Bot", username="testbot", is_bot=True)
+    username = "testbot"
+    parser = None
+    parse_mode = enums.ParseMode.DEFAULT
+    executor = None
+    loop = None
+    _ids = 1000
+
+    def __getattr__(self, name):
+        real = getattr(Client, name)
+
+        async def call(*args, **kwargs):
+            bound = inspect.signature(real).bind(self, *args, **kwargs).arguments
+            calls.append((name, dict(bound)))
+            if name == "get_me":
+                return self.me
+            if name == "get_users":
+                return user(bound["user_ids"])
+            if name == "get_chat_member":
+                return types.ChatMember(status=enums.ChatMemberStatus.OWNER)
+            FakeBot._ids += 1
+            chat_id = bound.get("chat_id", ALICE)
+            return message(None, ALICE, chat_id, mid=FakeBot._ids, photo="photo" in name)
+
+        return call
+
+    async def get_chat_photos(self, chat_id, limit=0):
+        return
+        yield
+
+
+bot = FakeBot()
+FakeBot.me = types.User(id=999, first_name="Bot", username="testbot", is_bot=True, client=bot)
+
+
+def message(text, uid, chat_id, *, mid=1, photo=False, reply_to=None):
+    kind = enums.ChatType.PRIVATE if chat_id > 0 else enums.ChatType.SUPERGROUP
+    return types.Message(
+        id=mid, client=bot, from_user=user(uid), date=datetime.now(),
+        chat=types.Chat(id=chat_id, type=kind, title="G"),
+        text=types.messages_and_media.message.Str(text).init(None) if text else None,
+        photo=types.Photo(file_id="FILEID", file_unique_id="u", width=1, height=1,
+                          file_size=1, date=datetime.now()) if photo else None,
+        reply_to_message=reply_to,
+    )
+
+
+async def dispatch(update):
+    """Same rules as Dispatcher.handler_worker. Returns names of callbacks run."""
+    wanted = {types.Message: MessageHandler, types.CallbackQuery: CallbackQueryHandler,
+              types.InlineQuery: InlineQueryHandler}[type(update)]
+    ran = []
+    for group in app.dispatcher.groups.values():
+        for handler in group:
+            if not isinstance(handler, wanted) or not await handler.check(bot, update):
+                continue
+            ran.append(handler.callback.__name__)
+            try:
+                await handler.callback(bot, update)
+            except StopPropagation:
+                return ran
+            except Exception as exc:
+                errors.append(f"{handler.callback.__name__}: {type(exc).__name__}: {exc}")
+            break
+    return ran
+
+
+async def say(text, uid=ALICE, chat_id=ALICE, **kw):
+    calls.clear()
+    return await dispatch(message(text, uid, chat_id, **kw))
+
+
+async def press(data, uid=ALICE, chat_id=ALICE, photo=True):
+    calls.clear()
+    query = types.CallbackQuery(
+        id="1", client=bot, from_user=user(uid), chat_instance="1", data=data,
+        message=message(None, 999, chat_id, photo=photo),
+    )
+    return await dispatch(query)
+
+
+def sent(method):
+    return [kw for name, kw in calls if name == method]
+
+
+async def fake_telegram_post(method, payload):
+    calls.append((method, payload))
+    body = payload.get("caption") or payload.get("text") or ""
+    buttons = [b for row in payload.get("reply_markup", {}).get("inline_keyboard", []) for b in row]
+    if "<emoji" in body or "<spoiler" in body or any(
+        not (b.get("url") or b.get("callback_data")) for b in buttons
+    ):
+        errors.append(f"Bot API would reject {method}: {buttons or body[:60]}")
+    return {"ok": True, "result": {"message_id": 5}}
+
+
+async def main():
+    global app
+    bot.loop = asyncio.get_running_loop()
+    import config
+    from YUKIWAFUS import app
+    from YUKIWAFUS.modules import ALL_MODULES
+    from YUKIWAFUS.utils import botapi
+
+    botapi._post = fake_telegram_post
+    for module in ALL_MODULES:
+        importlib.import_module("YUKIWAFUS.modules." + module)
+    await asyncio.sleep(0.1)  # handlers are registered asynchronously
+
+    from YUKIWAFUS.database import Mangodb as db
+    from YUKIWAFUS.modules.WAIFU import deposit, inline_query, spawn
+
+    await db.waifudb.insert_one({"waifu_id": 1, "name": "Rem", "rarity": "Rare",
+                                 "anime_name": "A", "event": "Standard",
+                                 "img_url": "https://example.com/r.jpg"})
+
+    # /hclaim works from /addwaifu cards when no API is configured
+    await say("/hclaim")
+    assert (await db.collectiondb.find_one({"user_id": ALICE}))["waifus"][0]["name"] == "Rem"
+
+    # every command answers, in DM and in a group
+    commands = ("start help balance profile me harem hmode daily fav battlestats title shop "
+                "mytitles rank top level search check ping games deposit botstats guess "
+                "unequip equip buytitle pay gift trade battle").split()
+    for chat_id in (ALICE, GROUP):
+        for command in commands:
+            if command == "battle" and chat_id == ALICE:
+                continue
+            ran = await say(f"/{command}", chat_id=chat_id)
+            assert ran and calls, f"/{command} in {chat_id}: no reply ({ran})"
+    for command in "setwelcome welcome addwaifu edit gban stats chatlog sudolist logger userpic".split():
+        assert await say(f"/{command}", OWNER, OWNER) and calls, f"owner /{command}: no reply"
+
+    # deposit: button -> amount -> receipt -> approve
+    await press("deposit_start")
+    assert deposit.pending_deposits[ALICE] == 0
+    await say("10")
+    assert deposit.pending_deposits[ALICE] == 10
+    await say(None, photo=True)
+    receipt = sent("send_photo")[0]
+    assert receipt["chat_id"] == OWNER, "receipt must reach the owner"
+    approve = receipt["reply_markup"].inline_keyboard[0][0].callback_data
+    before = (await db.balancedb.find_one({"user_id": ALICE}))["coins"]
+    await press(approve, OWNER, OWNER)
+    assert (await db.balancedb.find_one({"user_id": ALICE}))["coins"] == before + 10
+
+    # every fixed button has a handler
+    await press("help_cat waifu")
+    assert sent("editMessageCaption"), "help category on a photo must edit the caption"
+    for data in ("my_harem_inline", "waifu_help", "back_to_start_home", "help_close",
+                 "games_menu", "game:dice", "game:slots", "bal_top", "rank:coins",
+                 "rank:guessers", "rank:waifus", "rank:groups", f"hmode:{ALICE}",
+                 f"set_rarity:{ALICE}:Rare", f"harem:0:{ALICE}:None", f"xp_top:{GROUP}"):
+        for chat_id in (ALICE, GROUP):
+            assert await press(data, chat_id=chat_id) and calls, f"button {data}: nothing"
+    await say("/start help")
+    assert any("ʜᴇʟᴘ" in str(kw.get("caption", "")) for kw in sent("sendPhoto"))
+
+    # gift and trade move cards without duplicating them
+    async def cards(uid):
+        doc = await db.collectiondb.find_one({"user_id": uid}) or {}
+        return [c["waifu_id"] for c in doc.get("waifus", [])]
+
+    bob_msg = message("hi", BOB, GROUP)
+    await say("/gift 1", chat_id=GROUP, reply_to=bob_msg)
+    await press(f"gift_confirm:{ALICE}:{BOB}:1", chat_id=GROUP)
+    assert await cards(ALICE) == [] and await cards(BOB) == [1], (
+        "gift", await cards(ALICE), await cards(BOB), calls, errors)
+
+    await db.collectiondb.update_one(
+        {"user_id": ALICE}, {"$push": {"waifus": {"waifu_id": 2, "name": "Ram"}}})
+    await say("/trade 2 1", chat_id=GROUP, reply_to=bob_msg)
+    trade = sent("send_photo")[0]["reply_markup"].inline_keyboard[0][0].callback_data
+    await press(trade, ALICE, GROUP)
+    await press(trade, BOB, GROUP)
+    assert await cards(ALICE) == [1] and await cards(BOB) == [2], "trade duplicated cards"
+
+    # spawn -> guess
+    spawn.active_spawns[GROUP] = {"waifu_id": 3, "name": "Emilia", "img_url": "FILEID"}
+    await say("/guess Emilia", BOB, GROUP)
+    assert await cards(BOB) == [2, 3]
+
+    # inline search, including a card stored as a Telegram file_id
+    await db.waifudb.insert_one({"waifu_id": 4, "name": "File", "img_url": "AgACAgFILE"})
+    for text in ("", "Fil", f"col.{BOB}"):
+        calls.clear()
+        await dispatch(types.InlineQuery(id="1", client=bot, from_user=user(ALICE),
+                                         query=text, offset="", chat_type=enums.ChatType.PRIVATE))
+        results = sent("answer_inline_query")[0]["results"]
+        assert any(type(r).__name__.startswith("InlineQueryResult") and
+                   type(r).__name__ != "InlineQueryResultArticle" for r in results), text
+
+    assert not errors, "\n".join(errors)
+    print("OK", flush=True)
+
+
+if __name__ == "__main__":
+    loop = asyncio.get_event_loop()
+    loop.run_until_complete(main())
+    os._exit(0)  # auto-delete timers are still sleeping

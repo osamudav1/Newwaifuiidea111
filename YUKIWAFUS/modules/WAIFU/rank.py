@@ -101,9 +101,12 @@ async def _fetch_coins() -> str:
 
 
 async def _fetch_guessers() -> str:
-    data = await game_statsdb.find(
-        {}, {"user_id": 1, "total_guesses": 1}
-    ).sort("total_guesses", -1).limit(TOP_LIMIT).to_list(TOP_LIMIT)
+    data = await game_statsdb.aggregate([
+        {"$group": {"_id": "$user_id", "total_guesses": {"$sum": "$total_guesses"}}},
+        {"$match": {"total_guesses": {"$gt": 0}}},
+        {"$sort": {"total_guesses": -1}},
+        {"$limit": TOP_LIMIT},
+    ]).to_list(TOP_LIMIT)
 
     text = (
         f"<blockquote>"
@@ -116,7 +119,7 @@ async def _fetch_guessers() -> str:
         return text + f"<i>{sc('No data yet')}~</i>"
 
     for i, doc in enumerate(data):
-        uid     = doc.get("user_id", 0)
+        uid     = doc.get("_id", 0)
         guesses = doc.get("total_guesses", 0)
         col_doc = await collectiondb.find_one(
             {"user_id": uid}, {"first_name": 1}
@@ -236,23 +239,17 @@ async def rank_tab_cb(client: Client, cq: CallbackQuery):
     if not fetch:
         return await cq.answer()
 
-    # Show loading indicator
-    await cq.answer(f"⏳ {sc('Loading')}...")
-
     try:
         text = await fetch()
     except Exception:
         return await cq.answer("Leaderboard data is temporarily unavailable.", show_alert=True)
-    keyboard = _build_keyboard(tab)
+    await cq.answer()
 
+    edit = cq.message.edit_caption if cq.message.photo else cq.message.edit_text
     try:
-        await cq.message.edit_caption(
-            text,
-            parse_mode   = enums.ParseMode.HTML,
-            reply_markup = keyboard,
-        )
+        await edit(text, parse_mode=enums.ParseMode.HTML, reply_markup=_build_keyboard(tab))
     except Exception:
-        pass
+        pass  # tapping the active tab: Telegram rejects an unchanged edit
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -6,6 +6,7 @@ from pyrogram.types import Message
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.Logging import LOGGER
 from YUKIWAFUS.database.Mangodb import sudoersdb, usersdb
 from YUKIWAFUS.utils.helpers import sc
@@ -118,7 +119,7 @@ async def rmsudo_handler(client: Client, message: Message):
 
 
 # ── /sudolist ─────────────────────────────────────────────────────────────────
-@app.on_message(filters.command("sudolist") & filters.user(config.SUDO_USERS + [config.OWNER_ID]))
+@app.on_message(filters.command("sudolist") & sudo_filter)
 async def sudolist_handler(client: Client, message: Message):
     text = f"<blockquote>👑 <b>{sc('Yukiwafus Sudo Users')}</b></blockquote>\n\n"
 
@@ -147,7 +148,7 @@ async def sudolist_handler(client: Client, message: Message):
 
 
 # ── /broadcast ────────────────────────────────────────────────────────────────
-@app.on_message(filters.command("broadcast") & filters.user(config.SUDO_USERS + [config.OWNER_ID]))
+@app.on_message(filters.command("broadcast") & sudo_filter)
 async def broadcast_handler(client: Client, message: Message):
     """Broadcast a replied message or text to all registered private users."""
     target = message.reply_to_message

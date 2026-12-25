@@ -1,5 +1,3 @@
-import aiohttp
-
 from pyrogram import Client, enums, filters
 from pyrogram.types import (
     CallbackQuery,
@@ -10,42 +8,19 @@ from pyrogram.types import (
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.botapi import bot_api, link
 from YUKIWAFUS.utils.helpers import sc
 
 # ══════════════════════════════════════════════════════════════════════════════
 # ✅ RAW BOT API HELPERS  (same pattern as start.py)
 # ══════════════════════════════════════════════════════════════════════════════
-def _token() -> str:
-    return getattr(config, "BOT_TOKEN", "")
-
-
-async def _bot_api(method: str, payload: dict) -> dict:
-    url = f"https://api.telegram.org/bot{_token()}/{method}"
-    try:
-        async with aiohttp.ClientSession() as s:
-            async with s.post(url, json=payload) as resp:
-                return await resp.json()
-    except Exception as e:
-        print(f"[help/_bot_api] {e}")
-        return {}
-
-
-async def _raw_edit(chat_id: int, message_id: int, caption: str, markup: list) -> bool:
-    res = await _bot_api("editMessageCaption", {
-        "chat_id":      chat_id,
-        "message_id":   message_id,
-        "caption":      caption,
-        "parse_mode":   "HTML",
-        "reply_markup": {"inline_keyboard": markup},
-    })
-    return res.get("ok", False)
-
-
-async def _raw_edit_text(chat_id: int, message_id: int, text: str, markup: list) -> bool:
-    res = await _bot_api("editMessageText", {
-        "chat_id":      chat_id,
-        "message_id":   message_id,
-        "text":         text,
+async def _raw_edit(message, text: str, markup: list) -> bool:
+    """Edit a help message, whether it is a photo (caption) or plain text."""
+    field = "caption" if message.photo else "text"
+    res = await bot_api("editMessageCaption" if message.photo else "editMessageText", {
+        "chat_id":      message.chat.id,
+        "message_id":   message.id,
+        field:          text,
         "parse_mode":   "HTML",
         "reply_markup": {"inline_keyboard": markup},
     })
@@ -63,10 +38,10 @@ def btn(
     b = {"text": text}
     if callback_data:
         b["callback_data"] = callback_data
-    if url:
-        u = str(url)
-        if not u.startswith("http") and not u.startswith("tg://"):
-            u = f"https://t.me/{u.lstrip('@')}"
+    if not callback_data:
+        u = link(url)
+        if not u:
+            return None  # e.g. SUPPORT_CHAT is not configured
         b["url"] = u
     if style in ("primary", "success", "danger"):
         b["style"] = style
@@ -252,7 +227,7 @@ def _help_main_panel(back_to_start: bool = False) -> list:
         rows.append([
             btn("✖ ᴄʟᴏsᴇ",   callback_data="help_close",          style="danger"),
         ])
-    return rows
+    return [[b for b in row if b] for row in rows]
 
 
 def _help_back_panel() -> list:
@@ -260,17 +235,6 @@ def _help_back_panel() -> list:
     return [[
         btn("« ʙᴀᴄᴋ",  callback_data="waifu_help",  style="primary",  emoji_id="5238162283368035495"),
         btn("✖ ᴄʟᴏsᴇ", callback_data="help_close",  style="danger"),
-    ]]
-
-
-def _group_help_panel() -> list:
-    """Group help → DM bot button."""
-    bot_username = app.username or ""
-    return [[
-        InlineKeyboardButton(
-            "˹ ʜᴇʟᴘ ɪɴ ᴅᴍ ˼",
-            url=f"https://t.me/{bot_username}?start=help",
-        )
     ]]
 
 
@@ -283,71 +247,23 @@ async def help_private_cmd(client: Client, message: Message):
         await message.delete()
     except Exception:
         pass
+    await send_help(message.chat.id)
 
-    chat_id = message.chat.id
-    markup  = {"inline_keyboard": _help_main_panel(back_to_start=False)}
 
-    # ── Try 1: photo via raw Bot API ──────────────────────────────────────────
-    res = await _bot_api("sendPhoto", {
-        "chat_id":     chat_id,
-        "photo":       config.WAIFU_PICS[0],
-        "caption":     _HELP_CAPTION,
-        "parse_mode":  "HTML",
-        "has_spoiler": True,
-    })
-    if res.get("ok"):
-        msg_id = res["result"]["message_id"]
-        await _bot_api("editMessageReplyMarkup", {
-            "chat_id":      chat_id,
-            "message_id":   msg_id,
-            "reply_markup": markup,
+async def send_help(chat_id: int) -> None:
+    payload = {
+        "chat_id":      chat_id,
+        "parse_mode":   "HTML",
+        "reply_markup": {"inline_keyboard": _help_main_panel(back_to_start=False)},
+    }
+    if config.WAIFU_PICS:
+        res = await bot_api("sendPhoto", {
+            **payload, "photo": config.WAIFU_PICS[0],
+            "caption": _HELP_CAPTION, "has_spoiler": True,
         })
-        return
-
-    # ── Try 2: photo via Pyrogram ─────────────────────────────────────────────
-    try:
-        rows = []
-        for row in _help_main_panel(back_to_start=False):
-            r = []
-            for b in row:
-                if b.get("callback_data"):
-                    r.append(InlineKeyboardButton(b["text"], callback_data=b["callback_data"]))
-                elif b.get("url"):
-                    r.append(InlineKeyboardButton(b["text"], url=b["url"]))
-            if r:
-                rows.append(r)
-        await client.send_photo(
-            chat_id,
-            photo=config.WAIFU_PICS[0],
-            caption=_HELP_CAPTION,
-            parse_mode=enums.ParseMode.HTML,
-            has_spoiler=True,
-            reply_markup=InlineKeyboardMarkup(rows) if rows else None,
-        )
-        return
-    except Exception:
-        pass
-
-    # ── Try 3: text fallback (no photo) — last resort ─────────────────────────
-    try:
-        rows = []
-        for row in _help_main_panel(back_to_start=False):
-            r = []
-            for b in row:
-                if b.get("callback_data"):
-                    r.append(InlineKeyboardButton(b["text"], callback_data=b["callback_data"]))
-                elif b.get("url"):
-                    r.append(InlineKeyboardButton(b["text"], url=b["url"]))
-            if r:
-                rows.append(r)
-        await client.send_message(
-            chat_id,
-            _HELP_CAPTION,
-            parse_mode=enums.ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(rows) if rows else None,
-        )
-    except Exception:
-        pass
+        if res.get("ok"):
+            return
+    await bot_api("sendMessage", {**payload, "text": _HELP_CAPTION})
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -382,46 +298,12 @@ async def help_group_cmd(client: Client, message: Message):
 # ══════════════════════════════════════════════════════════════════════════════
 @app.on_callback_query(filters.regex("^waifu_help$"))
 async def help_main_cb(client, cq):
-    if cq.from_user.id != config.OWNER_ID:
-        try:
-            await cq.answer("Help menu is available to the owner only.", show_alert=True)
-        except Exception:
-            pass
-        return
-
     try:
         await cq.answer("🌸 Help Menu", show_alert=False)
     except Exception:
         pass
 
-    ok = await _raw_edit(
-        cq.message.chat.id,
-        cq.message.id,
-        _HELP_CAPTION,
-        _help_main_panel(back_to_start=True),   # back_to_start=True → shows Home button
-    )
-
-    if not ok:
-        # Fallback — plain Pyrogram edit
-        try:
-            from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-            rows = []
-            for row in _help_main_panel(back_to_start=True):
-                r = []
-                for b in row:
-                    if b.get("callback_data"):
-                        r.append(InlineKeyboardButton(b["text"], callback_data=b["callback_data"]))
-                    elif b.get("url"):
-                        r.append(InlineKeyboardButton(b["text"], url=b["url"]))
-                if r:
-                    rows.append(r)
-            await cq.edit_message_caption(
-                caption=_HELP_CAPTION,
-                reply_markup=InlineKeyboardMarkup(rows),
-                parse_mode=enums.ParseMode.HTML,
-            )
-        except Exception:
-            pass
+    await _raw_edit(cq.message, _HELP_CAPTION, _help_main_panel(back_to_start=True))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -440,27 +322,7 @@ async def help_category_cb(client: Client, cq: CallbackQuery):
     except Exception:
         pass
 
-    ok = await _raw_edit_text(
-        cq.message.chat.id,
-        cq.message.id,
-        text,
-        _help_back_panel(),
-    )
-
-    if not ok:
-        try:
-            from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-            rows = [[
-                InlineKeyboardButton("« ʙᴀᴄᴋ",  callback_data="waifu_help"),
-                InlineKeyboardButton("✖ ᴄʟᴏsᴇ", callback_data="help_close"),
-            ]]
-            await cq.edit_message_text(
-                text=text,
-                reply_markup=InlineKeyboardMarkup(rows),
-                parse_mode=enums.ParseMode.HTML,
-            )
-        except Exception:
-            pass
+    await _raw_edit(cq.message, text, _help_back_panel())
 
 
 # ══════════════════════════════════════════════════════════════════════════════

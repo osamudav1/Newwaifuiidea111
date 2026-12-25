@@ -9,6 +9,7 @@ from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 import config
 from YUKIWAFUS import app
 from YUKIWAFUS.Logging import LOGGER
+from YUKIWAFUS.utils.botapi import link
 from YUKIWAFUS.utils.helpers import sc
 
 
@@ -43,14 +44,14 @@ async def ping_handler(client: Client, message: Message):
 
     bot = await client.get_me()
 
-    keyboard = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(sc("Support"), url=config.SUPPORT_CHAT),
-            InlineKeyboardButton(sc("Updates"), url=config.UPDATE_CHANNEL),
-        ]
-    ]) if config.SUPPORT_CHAT and config.UPDATE_CHANNEL else None
+    buttons = [
+        InlineKeyboardButton(sc(label), url=link(value))
+        for label, value in (("Support", config.SUPPORT_CHAT), ("Updates", config.UPDATE_CHANNEL))
+        if link(value)
+    ]
+    keyboard = InlineKeyboardMarkup([buttons]) if buttons else None
 
-    ping_ms = round((datetime.now() - start).microseconds / 1000, 2)
+    ping_ms = round((datetime.now() - start).total_seconds() * 1000, 2)
 
     cpu, ram_used, ram_total, ram_pct, disk_used, disk_total, disk_pct = await get_sys_stats()
 

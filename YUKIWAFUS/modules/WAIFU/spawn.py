@@ -7,6 +7,7 @@ from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.Logging import LOGGER
 from YUKIWAFUS.database.Mangodb import chatsdb
 from YUKIWAFUS.utils.api import get_random_waifu
@@ -230,6 +231,7 @@ async def spawn_waifu(client: Client, chat_id: int):
             **waifu,
             "message_id": msg.id,
             "chat_id":    chat_id,
+            "timestamp":  time.time(),
         }
 
         await asyncio.sleep(SPAWN_TIMEOUT)
@@ -253,7 +255,7 @@ async def spawn_waifu(client: Client, chat_id: int):
 @app.on_message(filters.command("spawnon") & filters.group)
 async def spawnon_handler(client: Client, message: Message):
     member = await client.get_chat_member(message.chat.id, message.from_user.id)
-    if member.status.value not in ("administrator", "creator") and message.from_user.id not in (config.SUDO_USERS + [config.OWNER_ID]):
+    if member.status.value not in ("administrator", "owner") and message.from_user.id not in (config.SUDO_USERS + [config.OWNER_ID]):
         return await message.reply_text(f"❌ {sc('Admins only!')}")
 
     await set_chat_spawn(message.chat.id, True)
@@ -263,7 +265,7 @@ async def spawnon_handler(client: Client, message: Message):
 @app.on_message(filters.command("spawnoff") & filters.group)
 async def spawnoff_handler(client: Client, message: Message):
     member = await client.get_chat_member(message.chat.id, message.from_user.id)
-    if member.status.value not in ("administrator", "creator") and message.from_user.id not in (config.SUDO_USERS + [config.OWNER_ID]):
+    if member.status.value not in ("administrator", "owner") and message.from_user.id not in (config.SUDO_USERS + [config.OWNER_ID]):
         return await message.reply_text(f"❌ {sc('Admins only!')}")
 
     await set_chat_spawn(message.chat.id, False)
@@ -272,7 +274,7 @@ async def spawnoff_handler(client: Client, message: Message):
 
 
 # ── /fspawn (force spawn - sudo only) ────────────────────────────────────────
-@app.on_message(filters.command("fspawn") & filters.user(config.SUDO_USERS + [config.OWNER_ID]))
+@app.on_message(filters.command("fspawn") & sudo_filter)
 async def fspawn_handler(client: Client, message: Message):
     chat_id = message.chat.id
     if chat_id in active_spawns:
@@ -298,7 +300,7 @@ async def fspawn_handler(client: Client, message: Message):
 
 
 # ── /setspawn (Owner & Sudo Only) ─────────────────────────────────────────────────────────────────
-@app.on_message(filters.command("setspawn") & filters.user(config.SUDO_USERS + [config.OWNER_ID]))
+@app.on_message(filters.command("setspawn") & sudo_filter)
 async def setspawn_handler(client: Client, message: Message):
     if len(message.command) < 2:
         current = SPAWN_AFTER

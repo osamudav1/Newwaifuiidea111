@@ -13,6 +13,7 @@ from pyrogram.types import (
 import config
 from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import collectiondb, giftdb
+from YUKIWAFUS.utils.cards import remove_one_waifu
 from YUKIWAFUS.utils.helpers import sc
 
 GIFT_TIMEOUT = 3600   # 1 hour auto-cancel
@@ -40,16 +41,9 @@ async def get_waifu_from_collection(user_id: int, waifu_id: str) -> dict | None:
     if not user:
         return None
     for w in user.get("waifus", []):
-        if str(w.get("_id", "")) == waifu_id or str(w.get("waifu_id", "")) == waifu_id:
+        if str(w.get("_id", "")) == waifu_id or str(w.get("waifu_id", w.get("id", ""))) == waifu_id:
             return w
     return None
-
-
-async def remove_waifu_from_collection(user_id: int, waifu_id: str):
-    await collectiondb.update_one(
-        {"user_id": user_id},
-        {"$pull": {"waifus": {"waifu_id": waifu_id}}},
-    )
 
 
 async def add_waifu_to_collection(user_id: int, username: str, first_name: str, waifu: dict):
@@ -236,18 +230,22 @@ async def gift_confirm_cb(client: Client, cq: CallbackQuery):
     except Exception:
         sender = cq.from_user
 
-    # Transfer waifu
-    await remove_waifu_from_collection(sender_id, waifu_id)
+    # Claim the gift first so two quick taps cannot send it twice.
+    claimed = await giftdb.delete_one({"sender_id": sender_id})
+    gift_lock.discard(sender_id)
+    if not claimed.deleted_count:
+        return await cq.answer(sc("Gift expired or already sent!"), show_alert=True)
+
+    waifu_id = doc["waifu_id"]
+    if not await remove_one_waifu(sender_id, waifu_id):
+        return await cq.answer(sc("That waifu is no longer in your collection!"), show_alert=True)
+
     await add_waifu_to_collection(
         receiver_id,
         receiver.username or "",
         receiver.first_name,
         waifu,
     )
-
-    # Clean up
-    await giftdb.delete_one({"sender_id": sender_id})
-    gift_lock.discard(sender_id)
 
     await cq.edit_message_caption(
         f"<blockquote>"

@@ -126,7 +126,6 @@ async def hclaim_handler(client: Client, message: Message):
         keyboard = InlineKeyboardMarkup([
             [
                 InlineKeyboardButton(f"🌸 {sc('My Harem')}", switch_inline_query_current_chat=f"col.{user_id}"),
-                InlineKeyboardButton(f"⚔️ {sc('Battle')}", switch_inline_query_current_chat=f"battle.{user_id}"),
             ]
         ])
 

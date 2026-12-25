@@ -1,7 +1,6 @@
 import time
 import random
 import asyncio
-import aiohttp
 from html import escape
 
 from pyrogram import Client, filters, enums
@@ -9,7 +8,9 @@ from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.Logging import LOGGER
+from YUKIWAFUS.utils.botapi import bot_api
 from YUKIWAFUS.database.Mangodb import usersdb, chatsdb, onoffdb
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -190,36 +191,6 @@ def _group_panel(bot_username: str = "") -> list:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# ✅ RAW BOT API
-# ══════════════════════════════════════════════════════════════════════════════
-def _token() -> str:
-    return getattr(config, "BOT_TOKEN", "")
-
-
-async def _bot_api(method: str, payload: dict) -> dict:
-    url = f"https://api.telegram.org/bot{_token()}/{method}"
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, json=payload) as resp:
-                return await resp.json()
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
-
-
-async def _inject_markup(chat_id: int, message_id: int, raw_kb: list) -> None:
-    if not raw_kb:
-        return
-    try:
-        await _bot_api("editMessageReplyMarkup", {
-            "chat_id":      chat_id,
-            "message_id":   message_id,
-            "reply_markup": {"inline_keyboard": raw_kb},
-        })
-    except Exception:
-        pass
-
-
-# ══════════════════════════════════════════════════════════════════════════════
 # ✅ SEND MAGIC START — photo + effect + colored buttons
 # ══════════════════════════════════════════════════════════════════════════════
 async def send_magic_start(
@@ -230,106 +201,28 @@ async def send_magic_start(
     reply_to_id: int  = None,
     effect_id:   str  = None,
 ) -> int | None:
-    if effect_id is None:
-        effect_id = EFFECT_HEARTS
-
-    if not photo_url:
-        try:
-            rows = []
-            for row in raw_kb:
-                buttons = []
-                for button in row:
-                    if button.get("callback_data"):
-                        buttons.append(InlineKeyboardButton(button["text"], callback_data=button["callback_data"]))
-                    elif button.get("url"):
-                        buttons.append(InlineKeyboardButton(button["text"], url=button["url"]))
-                if buttons:
-                    rows.append(buttons)
-            msg = await app.send_message(
-                chat_id,
-                caption,
-                parse_mode=enums.ParseMode.HTML,
-                reply_to_message_id=reply_to_id,
-                reply_markup=InlineKeyboardMarkup(rows) if rows else None,
-            )
-            return msg.id
-        except Exception as exc:
-            LOGGER.warning("Welcome text fallback failed: %s", exc)
-            return None
-
-    payload = {
-        "chat_id":           chat_id,
-        "photo":             photo_url,
-        "caption":           caption,
-        "parse_mode":        "HTML",
-        "has_spoiler":       True,
-        "message_effect_id": effect_id,
-    }
+    payload = {"chat_id": chat_id, "parse_mode": "HTML"}
+    if raw_kb:
+        payload["reply_markup"] = {"inline_keyboard": raw_kb}
     if reply_to_id:
         payload["reply_to_message_id"] = reply_to_id
+    # Telegram only allows message effects in private chats.
+    if chat_id > 0:
+        payload["message_effect_id"] = effect_id or EFFECT_HEARTS
 
-    res = await _bot_api("sendPhoto", payload)
-    if res.get("ok"):
-        msg_id = res["result"]["message_id"]
-        if raw_kb:
-            await _inject_markup(chat_id, msg_id, raw_kb)
-        return msg_id
+    if photo_url:
+        res = await bot_api("sendPhoto", {
+            **payload, "photo": photo_url, "caption": caption, "has_spoiler": True,
+        })
+        if res.get("ok"):
+            return res["result"]["message_id"]
+    res = await bot_api("sendMessage", {**payload, "text": caption})
+    return res["result"]["message_id"] if res.get("ok") else None
 
-    payload2 = {k: v for k, v in payload.items() if k != "message_effect_id"}
-    if raw_kb:
-        payload2["reply_markup"] = {"inline_keyboard": raw_kb}
 
-    res2 = await _bot_api("sendPhoto", payload2)
-    if res2.get("ok"):
-        return res2["result"]["message_id"]
-
-    try:
-        rows = []
-        for row in raw_kb:
-            r = []
-            for b in row:
-                if b.get("callback_data"):
-                    r.append(InlineKeyboardButton(b["text"], callback_data=b["callback_data"]))
-                elif b.get("url"):
-                    r.append(InlineKeyboardButton(b["text"], url=b["url"]))
-            if r:
-                rows.append(r)
-
-        msg = await app.send_photo(
-            chat_id,
-            photo=photo_url,
-            caption=caption,
-            has_spoiler=True,
-            parse_mode=enums.ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(rows) if rows else None,
-        )
-        return msg.id
-    except Exception:
-        pass
-
-    try:
-        rows = []
-        for row in raw_kb:
-            r = []
-            for b in row:
-                if b.get("callback_data"):
-                    r.append(InlineKeyboardButton(b["text"], callback_data=b["callback_data"]))
-                elif b.get("url"):
-                    r.append(InlineKeyboardButton(b["text"], url=b["url"]))
-            if r:
-                rows.append(r)
-
-        msg = await app.send_message(
-            chat_id,
-            caption,
-            parse_mode=enums.ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(rows) if rows else None,
-        )
-        return msg.id
-    except Exception:
-        pass
-
-    return None
+async def _delete_later(chat_id: int, message_id: int, delay: int) -> None:
+    await asyncio.sleep(delay)
+    await bot_api("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -403,6 +296,10 @@ async def start_private(client: Client, message: Message):
 
     await _register_user(user.id, user.username or "", user.first_name)
 
+    if len(message.command) > 1 and message.command[1] == "help":
+        from YUKIWAFUS.modules.WAIFU.Help import send_help
+        return await send_help(chat_id)
+
     try:
         await client.send_reaction(
             chat_id=chat_id,
@@ -414,7 +311,7 @@ async def start_private(client: Client, message: Message):
         pass
 
     try:
-        await _bot_api("sendMessage", {
+        await bot_api("sendMessage", {
             "chat_id":           chat_id,
             "text":              FIRE_EMOJI,
             "message_effect_id": EFFECT_FIRE,
@@ -448,7 +345,7 @@ async def start_private(client: Client, message: Message):
 
     if sent_id:
         try:
-            await _bot_api("setMessageReaction", {
+            await bot_api("setMessageReaction", {
                 "chat_id":    chat_id,
                 "message_id": sent_id,
                 "reaction":   [{"type": "emoji", "emoji": START_REACTION_EMOJI}],
@@ -507,11 +404,7 @@ async def start_group(client: Client, message: Message):
     )
 
     if msg_id:
-        await asyncio.sleep(60)
-        try:
-            await _bot_api("deleteMessage", {"chat_id": chat_id, "message_id": msg_id})
-        except Exception:
-            pass
+        asyncio.create_task(_delete_later(chat_id, msg_id, 60))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -547,8 +440,9 @@ async def on_bot_added(client: Client, message: Message):
             f"<i>ᴀᴅᴅᴇᴅ ʙʏ : {mention} ❤️</i>"
         )
 
-        msg = await message.reply_text(text, parse_mode=enums.ParseMode.HTML)
-        await _inject_markup(message.chat.id, msg.id, _group_panel(bot_me.username))
+        msg_id = await send_magic_start(
+            message.chat.id, None, text, _group_panel(bot_me.username)
+        )
 
         if await is_logger_on() and config.LOG_CHANNEL:
             try:
@@ -566,11 +460,8 @@ async def on_bot_added(client: Client, message: Message):
             except Exception:
                 pass
 
-        await asyncio.sleep(90)
-        try:
-            await msg.delete()
-        except Exception:
-            pass
+        if msg_id:
+            asyncio.create_task(_delete_later(message.chat.id, msg_id, 90))
 
         break
 
@@ -601,24 +492,16 @@ async def back_to_home_cb(client, cq):
         chats=chats_count,
     )
 
-    ok = await _bot_api("editMessageCaption", {
+    field = "caption" if cq.message.photo else "text"
+    await bot_api("editMessageCaption" if cq.message.photo else "editMessageText", {
         "chat_id":      chat_id,
         "message_id":   cq.message.id,
-        "caption":      caption,
+        field:          caption,
         "parse_mode":   "HTML",
         "reply_markup": {"inline_keyboard": _private_panel(
             bot_me.username, show_help=user.id == config.OWNER_ID
         )},
     })
-
-    if not ok.get("ok"):
-        try:
-            await cq.edit_message_caption(
-                caption=caption,
-                parse_mode=enums.ParseMode.HTML,
-            )
-        except Exception:
-            pass
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -626,7 +509,7 @@ async def back_to_home_cb(client, cq):
 # ══════════════════════════════════════════════════════════════════════════════
 @app.on_message(
     filters.command("logger")
-    & filters.user(config.SUDO_USERS + [config.OWNER_ID])
+    & sudo_filter
 )
 async def logger_cmd(client: Client, message: Message):
     if len(message.command) < 2:

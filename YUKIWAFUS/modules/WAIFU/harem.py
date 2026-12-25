@@ -16,7 +16,7 @@ from pyrogram.types import (
 
 from YUKIWAFUS import app
 from YUKIWAFUS.database.Mangodb import collectiondb
-from YUKIWAFUS.utils.api import find_waifu, get_random_waifu
+from YUKIWAFUS.utils.cards import same_id
 
 # ── Rarity Map ────────────────────────────────────────────────────────────────
 RARITY_EMOJI = {
@@ -136,7 +136,7 @@ async def get_display_waifu(user_id: int, waifus: list) -> dict | None:
     user = await collectiondb.find_one({"user_id": user_id})
     if user and user.get("favourites"):
         fav_id = user["favourites"][0]
-        fav = next((w for w in waifus if w.get("waifu_id") == fav_id), None)
+        fav = next((w for w in waifus if same_id(w.get("waifu_id", w.get("name")), fav_id)), None)
         if fav:
             return fav
     return random.choice(waifus) if waifus else None
@@ -155,37 +155,61 @@ async def harem_handler(client: Client, message: Message):
     else:
         name = message.from_user.first_name
 
-    waifus = await get_user_collection(user_id)
-    if not waifus:
-        return await message.reply_text(
+    if not await send_harem(message, user_id, name):
+        await message.reply_text(
             f"<b>{escape(name)}</b> has no waifus yet! 😢\nUse /hclaim to get your first one.",
             parse_mode=enums.ParseMode.HTML,
         )
+
+
+async def send_harem(message: Message, user_id: int, name: str) -> bool:
+    """Reply with the user's harem; False when it is empty."""
+    waifus = await get_user_collection(user_id)
+    if not waifus:
+        return False
 
     filter_rarity = await get_user_filter(user_id)
     text, total_pages = await build_harem_text(name, waifus, 0, filter_rarity)
     keyboard = build_harem_keyboard(0, total_pages, user_id, filter_rarity)
     display = await get_display_waifu(user_id, waifus)
 
+    msg = None
     if display and display.get("img_url"):
-        msg = await message.reply_photo(
-            photo=display["img_url"],
-            caption=text,
-            reply_markup=keyboard,
-            parse_mode=enums.ParseMode.HTML,
-        )
-    else:
+        try:
+            msg = await message.reply_photo(
+                photo=display["img_url"],
+                caption=text,
+                reply_markup=keyboard,
+                parse_mode=enums.ParseMode.HTML,
+            )
+        except Exception:
+            pass
+    if msg is None:
         msg = await message.reply_text(
             text,
             reply_markup=keyboard,
             parse_mode=enums.ParseMode.HTML,
         )
 
+    asyncio.create_task(_delete_later(msg))
+    return True
+
+
+async def _delete_later(msg):
     await asyncio.sleep(AUTO_DELETE)
     try:
         await msg.delete()
     except Exception:
         pass
+
+
+@app.on_callback_query(filters.regex(r"^my_harem_inline$"))
+async def my_harem_button(client: Client, cq: CallbackQuery):
+    user = cq.from_user
+    if await send_harem(cq.message, user.id, user.first_name):
+        await cq.answer()
+    else:
+        await cq.answer("You have no waifus yet! Use /hclaim first.", show_alert=True)
 
 
 # ── Harem Pagination Callback ─────────────────────────────────────────────────
@@ -222,6 +246,12 @@ async def harem_callback(client: Client, cq: CallbackQuery):
         pass
 
     await cq.answer()
+
+
+async def _edit_body(cq: CallbackQuery, text: str, keyboard: InlineKeyboardMarkup):
+    """A photo message has a caption to edit, not text."""
+    edit = cq.message.edit_caption if cq.message.photo else cq.message.edit_text
+    await edit(text, reply_markup=keyboard, parse_mode=enums.ParseMode.HTML)
 
 
 # ── /hmode Filter ─────────────────────────────────────────────────────────────
@@ -265,11 +295,7 @@ async def hmode_callback(client: Client, cq: CallbackQuery):
         keyboard.append(row)
     keyboard.append([InlineKeyboardButton("🌸 Show All", callback_data=f"set_rarity:{user_id}:None")])
 
-    await cq.message.edit_text(
-        "🎨 <b>Select rarity to filter your harem:</b>",
-        reply_markup=InlineKeyboardMarkup(keyboard),
-        parse_mode=enums.ParseMode.HTML,
-    )
+    await _edit_body(cq, "🎨 <b>Select rarity to filter your harem:</b>", InlineKeyboardMarkup(keyboard))
     await cq.answer()
 
 
@@ -285,5 +311,8 @@ async def set_rarity_callback(client: Client, cq: CallbackQuery):
     await set_user_filter(user_id, filter_rarity)
 
     label = f"{RARITY_EMOJI.get(filter_rarity, '')} {filter_rarity}" if filter_rarity else "All Rarities"
-    await cq.message.edit_text(f"✅ Filter set to: <b>{label}</b>", parse_mode=enums.ParseMode.HTML)
+    # Show the filtered harem in place so the user can page or filter again.
+    waifus = await get_user_collection(user_id)
+    text, total_pages = await build_harem_text(cq.from_user.first_name, waifus, 0, filter_rarity)
+    await _edit_body(cq, text, build_harem_keyboard(0, total_pages, user_id, filter_rarity))
     await cq.answer(f"Filter → {label}", show_alert=False)

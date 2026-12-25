@@ -6,6 +6,7 @@ from pyrogram.types import Message
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.database.Mangodb import (
     usersdb, chatsdb, collectiondb,
     waifudb, balancedb, sudoersdb
@@ -30,7 +31,7 @@ def uptime_str() -> str:
 
 
 # ── /stats ────────────────────────────────────────────────────────────────────
-@app.on_message(filters.command("stats") & filters.user(config.SUDO_USERS + [config.OWNER_ID]))
+@app.on_message(filters.command("stats") & sudo_filter)
 async def stats_handler(client: Client, message: Message):
     processing = await message.reply_text(f"⏳ {sc('Fetching stats...')}")
 

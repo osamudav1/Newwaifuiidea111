@@ -14,6 +14,7 @@ from pyrogram.types import (
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.Logging import LOGGER
 from YUKIWAFUS.database.Mangodb import waifudb
 
@@ -45,7 +46,7 @@ def _rarity_emoji(value: str) -> str:
         if rarity.casefold() == normalized:
             return emoji
     return "◈"
-ADMIN_FILTER = filters.user(config.SUDO_USERS + [config.OWNER_ID])
+ADMIN_FILTER = sudo_filter
 _PENDING: dict[tuple[int, int], dict] = {}
 SESSION_TTL = 900
 

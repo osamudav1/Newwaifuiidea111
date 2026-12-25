@@ -1,3 +1,5 @@
+import re
+
 import aiohttp
 from config import WAIFU_API_URL
 
@@ -18,6 +20,8 @@ async def get_session() -> aiohttp.ClientSession:
 
 # ── Core Requests ─────────────────────────────────────────────────────────────
 async def _get(endpoint: str, params: dict = None) -> dict | None:
+    if not str(BASE_URL).startswith(("http://", "https://")):
+        return None
     try:
         session = await get_session()
         async with session.get(f"{BASE_URL}{endpoint}", params=params) as resp:
@@ -100,12 +104,26 @@ async def get_stats() -> dict | None:
     return None
 
 
+def _local_card(card: dict) -> dict:
+    return {k: v for k, v in card.items() if k != "_id"}
+
+
+async def _local_cards(pipeline: list) -> list:
+    try:
+        from YUKIWAFUS.database.Mangodb import waifudb
+        return [_local_card(c) for c in await waifudb.aggregate(pipeline).to_list(None)]
+    except Exception as e:
+        LOGGER.error(f"Local waifu lookup failed: {e}")
+        return []
+
+
 async def get_random_waifu() -> dict | None:
-    """Fetch one random waifu."""
+    """Fetch one random waifu (API first, then cards added with /addwaifu)."""
     data = await _get("/Random")
     if data and data.get("status") == "success":
         return data["data"]
-    return None
+    cards = await _local_cards([{"$sample": {"size": 1}}])
+    return cards[0] if cards else None
 
 
 async def find_waifu(name: str) -> list | None:
@@ -113,7 +131,10 @@ async def find_waifu(name: str) -> list | None:
     data = await _get("/Find", params={"name": name})
     if data and data.get("status") == "success":
         return data.get("data", [])
-    return None
+    return await _local_cards([
+        {"$match": {"name": {"$regex": re.escape(name), "$options": "i"}}},
+        {"$limit": 100},
+    ])
 
 
 async def get_waifu_list(skip: int = 0, limit: int = 50) -> list | None:
@@ -121,7 +142,7 @@ async def get_waifu_list(skip: int = 0, limit: int = 50) -> list | None:
     data = await _get("/List", params={"skip": skip, "limit": limit})
     if data and data.get("status") == "success":
         return data.get("data", [])
-    return None
+    return await _local_cards([{"$sort": {"waifu_id": 1}}, {"$skip": skip}, {"$limit": limit}])
 
 
 # ── Protected Endpoints ───────────────────────────────────────────────────────

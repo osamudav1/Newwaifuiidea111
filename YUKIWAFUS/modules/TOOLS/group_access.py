@@ -15,8 +15,11 @@ def _configured_group_ids() -> set[int]:
 async def is_authorized_group(chat_id: int) -> bool:
     if chat_id in _configured_group_ids():
         return True
-    doc = await chatsdb.find_one({"chat_id": chat_id, "game_group_enabled": True})
-    return bool(doc)
+    if await chatsdb.find_one({"chat_id": chat_id, "game_group_enabled": True}):
+        return True
+    if _configured_group_ids():
+        return False
+    return not await chatsdb.find_one({"game_group_enabled": True})
 
 
 @app.on_message(filters.command("setgamegroup", prefixes=["/", "+"]) & filters.group)

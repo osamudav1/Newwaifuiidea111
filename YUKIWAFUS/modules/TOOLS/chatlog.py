@@ -7,6 +7,7 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 import config
 from YUKIWAFUS import app
+from YUKIWAFUS.utils.access import sudo_filter
 from YUKIWAFUS.database.Mangodb import chatsdb, onoffdb
 
 
@@ -140,7 +141,7 @@ async def left_watcher(client: Client, message: Message):
   
 
 
-@app.on_message(filters.command("chatlog") & filters.user(config.SUDO_USERS + [config.OWNER_ID]))
+@app.on_message(filters.command("chatlog") & sudo_filter)
 async def chatlog_handler(client: Client, message: Message):
     try:
         chats = await chatsdb.find({}).sort("title", 1).to_list(100)
