@@ -7,6 +7,7 @@ from pyrogram.types import Message
 import config
 from YUKIWAFUS import app
 from YUKIWAFUS.utils.access import sudo_filter
+from YUKIWAFUS.utils.menu import remove_admin_menu, set_admin_menu
 from YUKIWAFUS.Logging import LOGGER
 from YUKIWAFUS.database.Mangodb import sudoersdb, usersdb
 from YUKIWAFUS.utils.helpers import sc
@@ -74,6 +75,7 @@ async def addsudo_handler(client: Client, message: Message):
         )
 
     await add_sudo(user_id)
+    await set_admin_menu(client, user_id)
     await message.reply_text(
         f"✅ <b><a href='tg://user?id={user_id}'>{escape(name)}</a></b> {sc('added as sudo user.')}",
         parse_mode=enums.ParseMode.HTML,
@@ -112,6 +114,7 @@ async def rmsudo_handler(client: Client, message: Message):
         )
 
     await remove_sudo(user_id)
+    await remove_admin_menu(client, user_id)
     await message.reply_text(
         f"✅ <b><a href='tg://user?id={user_id}'>{escape(name)}</a></b> {sc('removed from sudo.')}",
         parse_mode=enums.ParseMode.HTML,
