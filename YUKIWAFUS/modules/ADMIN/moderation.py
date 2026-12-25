@@ -121,7 +121,7 @@ async def gban_handler(client: Client, message: Message):
     , parse_mode=enums.ParseMode.HTML)
 
 
-@app.on_message(filters.user(config.OWNER_ID) & filters.text & ~filters.command(["gban", "ungban"]))
+@app.on_message(filters.user(config.OWNER_ID) & filters.text & ~filters.command(["gban", "ungban"]), group=2)
 async def gban_setup_handler(client: Client, message: Message):
     key = (message.chat.id, message.from_user.id)
     pending = _PENDING_GBANS.get(key)

@@ -333,7 +333,7 @@ async def edit_photo_handler(client: Client, message: Message):
         await _advance(message, data, message.photo.file_id)
 
 
-@app.on_message(filters.text & OWNER_FILTER & filters.private)
+@app.on_message(filters.text & OWNER_FILTER & filters.private, group=1)
 async def edit_wizard_handler(client: Client, message: Message):
     key = _key(message)
     data = _PENDING.get(key)

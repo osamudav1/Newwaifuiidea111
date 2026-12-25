@@ -175,7 +175,7 @@ async def photo_add_handler(client: Client, message: Message):
     await _ask_name(message)
 
 
-@app.on_message(filters.text & filters.private)
+@app.on_message(filters.text & filters.private, group=1)
 async def addwaifu_wizard_handler(client: Client, message: Message):
     key = _key(message)
     data = _PENDING.get(key)
