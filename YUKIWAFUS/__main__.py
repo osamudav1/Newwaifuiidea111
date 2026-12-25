@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import os
 import threading
@@ -81,10 +82,20 @@ async def init():
                 f"{traceback.format_exc()}"
             )
 
+    # Pyrogram's decorator calls queue add_handler() on the app loop.
+    # Yield until those queued registrations have been applied before checking.
+    handler_count = 0
+    for _ in range(10):
+        handler_count = sum(len(group) for group in app.dispatcher.groups.values())
+        if handler_count:
+            break
+        await asyncio.sleep(0)
+
     _log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     _log.info(f"  ✦ Loaded  : {len(loaded)} modules")
-    handler_count = sum(len(group) for group in app.dispatcher.groups.values())
     _log.info(f"  ✦ Handlers: {handler_count}")
+    if handler_count == 0:
+        raise RuntimeError("No Telegram handlers registered; refusing to report a successful startup.")
     _log.info(
         "  ✦ Admin config: owner_set=%s, sudo_count=%s",
         bool(config.OWNER_ID),
