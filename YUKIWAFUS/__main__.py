@@ -82,6 +82,28 @@ async def init():
                 f"{traceback.format_exc()}"
             )
 
+    # Temporary diagnostic: confirm the token's bot identity and whether
+    # Telegram delivers /start or /ping to this process. Do not log message IDs.
+    from pyrogram import filters
+
+    @app.on_message(filters.text, group=-1)
+    async def _log_incoming_test_commands(_client, message):
+        text = message.text or ""
+        command = text.split(maxsplit=1)[0] if text else ""
+        if command.lower().split("@", 1)[0] in {"/start", "/ping"}:
+            _log.info(
+                "Telegram delivered %s (chat_type=%s)",
+                command,
+                message.chat.type,
+            )
+
+    bot_identity = await app.get_me()
+    _log.info(
+        "Telegram client authenticated as @%s (id=%s)",
+        bot_identity.username or "no_username",
+        bot_identity.id,
+    )
+
     # Pyrogram's decorator calls queue add_handler() on the app loop.
     # Yield until those queued registrations have been applied before checking.
     handler_count = 0
