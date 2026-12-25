@@ -260,6 +260,57 @@ async def main():
     for uid, card in ((BOB, 1), (OWNER, 1)):
         await db.collectiondb.update_one({"user_id": uid}, {"$pull": {"waifus": {"waifu_id": card}}})
 
+    # /cinfo and its Delete Harem button: owner only, with a confirmation
+    bob_msg = message("hi", BOB, GROUP)
+    assert "cinfo_cmd" not in await say("/cinfo", ALICE, GROUP, reply_to=bob_msg)
+    await say("/cinfo", OWNER, GROUP, reply_to=bob_msg)
+    info = sent("send_message")[0]
+    assert "Harem" in info["text"] and str(BOB) in info["text"], (calls, errors)
+    ask = info["reply_markup"].inline_keyboard[0][0].callback_data
+
+    async def waifus(uid):
+        doc = await db.collectiondb.find_one({"user_id": uid}) or {}
+        return len(doc.get("waifus", []))
+
+    async def ask_and_get(data_or_command, is_command=False):
+        if is_command:
+            await say(data_or_command, OWNER, OWNER)
+        else:
+            await press(data_or_command, OWNER, GROUP)
+        return [b.callback_data for b in sent("send_message")[0]["reply_markup"].inline_keyboard[0]]
+
+    await db.collectiondb.update_one(
+        {"user_id": BOB}, {"$push": {"waifus": {"waifu_id": 1, "name": "Rem"}}})
+    had, others = await waifus(BOB), await waifus(ALICE)
+    assert had
+    yes, no = await ask_and_get(ask)
+    await press(yes, ALICE, GROUP)
+    await press(no, OWNER, GROUP)
+    await press(yes, OWNER, GROUP)  # used up by "no"
+    assert await waifus(BOB) == had
+    yes, _ = await ask_and_get(ask)
+    await press(yes, OWNER, GROUP)
+    assert await waifus(BOB) == 0 and await waifus(ALICE) == others
+
+    # /api all delete removes every card after sending a backup, IDs restart at 1
+    from YUKIWAFUS.modules.ADMIN.addwaifu import _next_waifu_id
+
+    coins = (await db.balancedb.find_one({"user_id": ALICE}))["coins"]
+    await db.collectiondb.update_one(
+        {"user_id": OWNER}, {"$push": {"waifus": {"waifu_id": 1}}}, upsert=True)
+    saved = (await db.waifudb.find({}, {"_id": 0}).to_list(None),
+             await db.collectiondb.find({}, {"_id": 0}).to_list(None))
+    yes, _ = await ask_and_get("/api all delete", True)
+    assert await db.waifudb.count_documents({}) == len(saved[0]) > 0, saved[0]
+    await press(yes, OWNER, OWNER)
+    assert sent("send_document")[0]["chat_id"] == OWNER, (calls, errors)
+    assert await db.waifudb.count_documents({}) == 0 and await _next_waifu_id() == 1
+    assert not any([await waifus(u) for u in (ALICE, BOB, OWNER)])
+    assert (await db.balancedb.find_one({"user_id": ALICE}))["coins"] == coins
+    await db.waifudb.insert_many(saved[0])  # restore for the checks below
+    await db.collectiondb.delete_many({})
+    await db.collectiondb.insert_many(saved[1])
+
     # deposit: button -> amount -> receipt -> approve
     await press("deposit_start")
     assert deposit.pending_deposits[ALICE] == 0
