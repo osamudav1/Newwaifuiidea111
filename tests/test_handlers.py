@@ -128,8 +128,8 @@ def sent(method):
     return [kw for name, kw in calls if name == method]
 
 
-async def fake_telegram_post(method, payload):
-    calls.append((method, payload))
+async def fake_telegram_post(method, payload, files=None):
+    calls.append((method, {**payload, "files": files}))
     body = payload.get("caption") or payload.get("text") or ""
     buttons = [b for row in payload.get("reply_markup", {}).get("inline_keyboard", []) for b in row]
     if "<emoji" in body or "<spoiler" in body or any(
@@ -137,6 +137,16 @@ async def fake_telegram_post(method, payload):
     ):
         errors.append(f"Bot API would reject {method}: {buttons or body[:60]}")
     return {"ok": True, "result": {"message_id": 5}}
+
+
+def _commands_of(flt) -> set:
+    """Command names a (possibly combined) Pyrogram filter listens for."""
+    if flt is None:
+        return set()
+    found = set(getattr(flt, "commands", ()))
+    for part in ("base", "other"):
+        found |= _commands_of(getattr(flt, part, None))
+    return found
 
 
 async def main():
@@ -188,6 +198,39 @@ async def main():
     await say("/balance", chat_id=GROUP, reply_to=message("hi", BOB, GROUP))
     assert sent("send_photo")[0]["photo"] == f"AVATAR{ALICE}"
     del bot.get_chat_photos
+
+    # only the owner sees the admin help button
+    for uid, visible in ((ALICE, False), (OWNER, True)):
+        for act in (lambda: say("/help", uid, uid), lambda: press("waifu_help", uid, uid)):
+            await act()
+            markup = next(kw for name, kw in calls if name in ("sendPhoto", "editMessageCaption"))
+            datas = [b.get("callback_data") for row in markup["reply_markup"]["inline_keyboard"] for b in row]
+            assert ("help_cat admin" in datas) is visible, (uid, datas)
+    await press("help_cat admin")
+    assert not sent("editMessageCaption")
+
+    # /help uploads the bundled picture
+    from YUKIWAFUS.utils import botapi
+
+    await say("/help")
+    upload = sent("sendPhoto")[0]["files"]["photo"]
+    assert upload.endswith("help.jpg") and os.path.getsize(upload) > 0
+    botapi._form({"chat_id": 1, "reply_markup": {"inline_keyboard": []}}, {"photo": upload})
+
+    # the Menu button lists admin commands only for the owner
+    from YUKIWAFUS.utils.menu import set_command_menus
+
+    calls.clear()
+    await set_command_menus(bot)
+    menus = {type(kw["scope"]).__name__: [c.command for c in kw["commands"]]
+             for kw in sent("set_bot_commands")}
+    handled = {c for group in app.dispatcher.groups.values() for h in group
+               for c in _commands_of(h.filters)}
+    for scope, names in menus.items():
+        assert len(names) <= 100 and len(names) == len(set(names))
+        assert set(names) <= handled, set(names) - handled
+        assert ("addsudo" in names) is (scope == "BotCommandScopeChat"), scope
+    assert not {"addwaifu", "broadcast", "spawnon"} & set(menus["BotCommandScopeDefault"])
 
     # deposit: button -> amount -> receipt -> approve
     await press("deposit_start")

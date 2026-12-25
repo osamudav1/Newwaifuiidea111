@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pyrogram import Client, enums, filters
 from pyrogram.types import (
     CallbackQuery,
@@ -68,8 +70,6 @@ _HELP = {
         "<b>/fav</b> <code>&lt;waifu_id&gt;</code> — <code>ᴀᴅᴅ ᴛᴏ ғᴀᴠᴏᴜʀɪᴛᴇs</code>\n"
         "<emoji id='5238162283368035495'>🎴</emoji> "
         "<b>/spawnon</b> / <b>/spawnoff</b> — <code>ᴛᴏɢɢʟᴇ ᴡᴀɪғᴜ sᴘᴀᴡɴ</code>\n"
-        "<emoji id='6294023338176028117'>🔧</emoji> "
-        "<b>/setspawn</b> <code>&lt;n&gt;</code> — <code>sᴘᴀᴡɴ ᴇᴠᴇʀʏ ɴ ᴍᴇssᴀɢᴇs</code>\n"
         "<emoji id='6294063539069917326'>🔍</emoji> "
         "<b>/search</b> — <code>sᴇᴀʀᴄʜ ᴡᴀɪғᴜs ɪɴ ᴅᴀᴛᴀʙᴀsᴇ</code>\n"
         "<emoji id='5249244862359812334'>🧾</emoji> "
@@ -145,9 +145,7 @@ _HELP = {
         "<emoji id='6294063539069917326'>⚡</emoji> "
         "<b>/ping</b> — <code>ʙᴏᴛ ᴘɪɴɢ & sʏsᴛᴇᴍ sᴛᴀᴛs</code>\n"
         "<emoji id='5249244862359812334'>📈</emoji> "
-        "<b>/stats</b> — <code>ɢʟᴏʙᴀʟ ʙᴏᴛ sᴛᴀᴛɪsᴛɪᴄs</code>\n"
-        "<emoji id='6291837599254322363'>📋</emoji> "
-        "<b>/chatlog</b> — <code>ᴠɪᴇᴡ ɢʀᴏᴜᴘ ᴄʜᴀᴛ ʟᴏɢ</code>"
+        "<b>/botstats</b> — <code>ɢʟᴏʙᴀʟ ʙᴏᴛ sᴛᴀᴛɪsᴛɪᴄs</code>"
         "</blockquote>"
     ),
 
@@ -169,7 +167,11 @@ _HELP = {
         "<emoji id='6001483331709966655'>💰</emoji> "
         "<b>/addcoins</b> / <b>/deduct</b> — <code>ᴍᴀɴᴀɢᴇ ᴄᴏɪɴs</code>\n"
         "<emoji id='6291835288561917135'>⚡</emoji> "
-        "<b>/fspawn</b> — <code>ғᴏʀᴄᴇ sᴘᴀᴡɴ ᴀ ᴡᴀɪғᴜ</code>"
+        "<b>/fspawn</b> — <code>ғᴏʀᴄᴇ sᴘᴀᴡɴ ᴀ ᴡᴀɪғᴜ</code>\n"
+        "<emoji id='6294023338176028117'>🔧</emoji> "
+        "<b>/setspawn</b> <code>&lt;n&gt;</code> — <code>sᴘᴀᴡɴ ᴇᴠᴇʀʏ ɴ ᴍᴇssᴀɢᴇs</code>\n"
+        "<emoji id='5249244862359812334'>📈</emoji> "
+        "<b>/stats</b> / <b>/chatlog</b> — <code>sᴛᴀᴛs & ᴄʜᴀᴛ ʟᴏɢ</code>"
         "</blockquote>"
     ),
 }
@@ -199,7 +201,7 @@ _HELP_CAPTION = (
 # ══════════════════════════════════════════════════════════════════════════════
 # ✅ BUTTON PANELS
 # ══════════════════════════════════════════════════════════════════════════════
-def _help_main_panel(back_to_start: bool = False) -> list:
+def _help_main_panel(viewer_id: int, back_to_start: bool = False) -> list:
     """Main help category grid — raw list for Bot API."""
     rows = [
         [
@@ -213,7 +215,8 @@ def _help_main_panel(back_to_start: bool = False) -> list:
             btn("🛠 ᴛᴏᴏʟs",     callback_data="help_cat tools",   style="primary",  emoji_id="6294063539069917326"),
         ],
         [
-            btn("👑 ᴀᴅᴍɪɴ",     callback_data="help_cat admin",   style="danger",   emoji_id="6294063539069917326"),
+            btn("👑 ᴀᴅᴍɪɴ",     callback_data="help_cat admin",   style="danger",   emoji_id="6294063539069917326")
+            if viewer_id == config.OWNER_ID else None,
             btn("💬 sᴜᴘᴘᴏʀᴛ",  url=config.SUPPORT_CHAT,          style="success",  emoji_id="5206523956537865948"),
         ],
     ]
@@ -250,19 +253,27 @@ async def help_private_cmd(client: Client, message: Message):
     await send_help(message.chat.id)
 
 
+_HELP_PHOTO = str(Path(__file__).resolve().parents[2] / "assets" / "help.jpg")
+_help_file_id = None
+
+
 async def send_help(chat_id: int) -> None:
     payload = {
         "chat_id":      chat_id,
         "parse_mode":   "HTML",
-        "reply_markup": {"inline_keyboard": _help_main_panel(back_to_start=False)},
+        "reply_markup": {"inline_keyboard": _help_main_panel(chat_id, back_to_start=False)},
     }
-    if config.WAIFU_PICS:
-        res = await bot_api("sendPhoto", {
-            **payload, "photo": config.WAIFU_PICS[0],
-            "caption": _HELP_CAPTION, "has_spoiler": True,
-        })
-        if res.get("ok"):
-            return
+    photo = {**payload, "caption": _HELP_CAPTION, "has_spoiler": True}
+    global _help_file_id
+    if _help_file_id:
+        res = await bot_api("sendPhoto", {**photo, "photo": _help_file_id})
+    else:
+        res = await bot_api("sendPhoto", photo, files={"photo": _HELP_PHOTO})
+    if res.get("ok"):
+        sizes = res["result"].get("photo") or []
+        if sizes:
+            _help_file_id = sizes[-1]["file_id"]  # upload only once
+        return
     await bot_api("sendMessage", {**payload, "text": _HELP_CAPTION})
 
 
@@ -303,7 +314,7 @@ async def help_main_cb(client, cq):
     except Exception:
         pass
 
-    await _raw_edit(cq.message, _HELP_CAPTION, _help_main_panel(back_to_start=True))
+    await _raw_edit(cq.message, _HELP_CAPTION, _help_main_panel(cq.from_user.id, back_to_start=True))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -313,6 +324,8 @@ async def help_main_cb(client, cq):
 async def help_category_cb(client: Client, cq: CallbackQuery):
     cat = cq.data.split(None, 1)[1].strip()
     text = _HELP.get(cat)
+    if cat == "admin" and cq.from_user.id != config.OWNER_ID:
+        return await cq.answer()  # button on an old message
 
     if not text:
         return await cq.answer(sc("Unknown category!"), show_alert=True)

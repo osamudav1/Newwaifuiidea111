@@ -91,6 +91,9 @@ async def init():
                 f"{traceback.format_exc()}"
             )
 
+    from YUKIWAFUS.utils.menu import set_command_menus
+    await set_command_menus(app)
+
     # Temporary diagnostic: confirm the token's bot identity and whether
     # Telegram delivers /start or /ping to this process. Do not log message IDs.
     from pyrogram import filters
